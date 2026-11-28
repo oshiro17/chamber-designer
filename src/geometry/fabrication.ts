@@ -6,8 +6,12 @@ import { jointMismatch, unrollPiece, type UnrolledPiece } from './unroll'
 export interface FabricationSettings {
   /** 溶接線の角度 [deg]（0 = 上, 90 = 手前, 180 = 下, 270 = 奥） */
   seam: number
+  /** 部品ごとの溶接線の角度 [deg]。キーは部品番号（0 始まり）。ない部品は seam を使う */
+  pieceSeams?: Record<string, number>
   allowance: number
 }
+
+export const seamOf = (settings: FabricationSettings, index: number): number => settings.pieceSeams?.[index] ?? settings.seam
 
 export interface Fabrication {
   fab: FabResult
@@ -27,7 +31,7 @@ export function computeFabrication(stations: Station[], axis: FoldedAxis, settin
   const errors: string[] = []
   const warnings: string[] = []
   for (const p of fab.pieces) {
-    const r = unrollPiece(p, { seam: settings.seam, allowance: settings.allowance })
+    const r = unrollPiece(p, { seam: seamOf(settings, p.index), allowance: settings.allowance })
     if (r.ok) unrolled.push(r.piece)
     else errors.push(r.error)
     if (p.length < SHORT_PIECE) warnings.push(`部品 ${p.index + 1} の軸長が ${p.length.toFixed(1)}mm と短く、切断・溶接が難しい可能性があります`)

@@ -1,4 +1,4 @@
-import { SHORT_PIECE, type Fabrication } from '../geometry/fabrication'
+import { SHORT_PIECE, seamOf, type Fabrication } from '../geometry/fabrication'
 import { useDesignStore } from '../store/designStore'
 import { NumberField } from './NumberField'
 
@@ -17,6 +17,14 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
   if (!fabrication) return <p>寸法にエラーがあるため展開できません。</p>
   const { fab, mismatch, errors, warnings } = fabrication
   const maxMis = mismatch.length ? Math.max(...mismatch) : 0
+  const norm = (v: number) => ((v % 360) + 360) % 360
+  // undefined で上書きを消し、全体の角度に戻す
+  const setPieceSeam = (i: number, deg: number | undefined) => {
+    const next = { ...settings.pieceSeams }
+    if (deg === undefined) delete next[i]
+    else next[i] = norm(deg)
+    setFab({ pieceSeams: next })
+  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -41,7 +49,7 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
 
       <fieldset className="group">
         <legend>溶接</legend>
-        <p>溶接線の位置（全部品で一直線になります。3D では赤線）</p>
+        <p>溶接線の位置（部品一覧で個別に指定していない部品は一直線になります。3D では赤線）</p>
         <div className="mt-1 flex flex-wrap gap-1">
           {SEAM_DIRS.map((d) => (
             <button key={d.deg} className={`btn ${settings.seam === d.deg ? 'on' : ''}`} onClick={() => setFab({ seam: d.deg })}>
@@ -49,7 +57,7 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
             </button>
           ))}
           <label className="flex items-center gap-1">
-            <NumberField value={settings.seam} onChange={(v) => Number.isFinite(v) && setFab({ seam: ((v % 360) + 360) % 360 })} className="w-16" label="溶接線の角度" />°
+            <NumberField value={settings.seam} onChange={(v) => Number.isFinite(v) && setFab({ seam: norm(v) })} className="w-16" label="溶接線の角度" />°
           </label>
         </div>
       </fieldset>
@@ -87,6 +95,7 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
                 <th>s 範囲</th>
                 <th>軸長</th>
                 <th>外径</th>
+                <th>溶接線</th>
               </tr>
             </thead>
             <tbody>
@@ -99,6 +108,36 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
                   <td className="text-right">{p.length.toFixed(1)}</td>
                   <td>
                     {p.d0Outer.toFixed(1)}→{p.d1Outer.toFixed(1)}
+                  </td>
+                  <td>
+                    <div className="flex items-center gap-1">
+                      <select
+                        aria-label={`部品 ${i + 1} の溶接線の位置`}
+                        value={settings.pieceSeams?.[i] === undefined ? 'all' : (SEAM_DIRS.find((d) => d.deg === settings.pieceSeams?.[i])?.deg ?? 'custom')}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          if (v === 'all') setPieceSeam(i, undefined)
+                          else if (v !== 'custom') setPieceSeam(i, Number(v))
+                        }}
+                      >
+                        <option value="all">全体に合わせる</option>
+                        {SEAM_DIRS.map((d) => (
+                          <option key={d.deg} value={d.deg}>
+                            {d.label}
+                          </option>
+                        ))}
+                        <option value="custom" disabled>
+                          角度指定
+                        </option>
+                      </select>
+                      <NumberField
+                        value={seamOf(settings, i)}
+                        onChange={(v) => setPieceSeam(i, Number.isFinite(v) ? v : undefined)}
+                        className="w-14"
+                        label={`部品 ${i + 1} の溶接線の角度`}
+                      />
+                      °
+                    </div>
                   </td>
                 </tr>
               ))}

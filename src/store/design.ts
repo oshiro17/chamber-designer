@@ -32,7 +32,7 @@ export function defaultDesign(): Design {
     thickness: 1,
     folds: [],
     orient: { zDeg: 0, xDeg: 0 },
-    fabrication: { seam: 180, allowance: 0 },
+    fabrication: { seam: 180, pieceSeams: {}, allowance: 0 },
     print: { orientation: 'landscape', margin: 10, overlap: 15 },
   }
 }
@@ -49,7 +49,9 @@ function orientOf(raw: unknown): Design['orient'] {
 /** 溶接線の角度だけを読み込む。以前の 'inner' / 'outer' は初期値にし、溶接用の余白は設定をなくしたので 0 にする */
 function fabricationOf(base: Design, raw: unknown): Design['fabrication'] {
   const f = (raw ?? {}) as Record<string, unknown>
-  return { seam: isNum(f.seam) ? f.seam : base.fabrication.seam, allowance: 0 }
+  const pieceSeams: Record<string, number> = {}
+  for (const [k, v] of Object.entries((f.pieceSeams ?? {}) as Record<string, unknown>)) if (isNum(v)) pieceSeams[k] = v
+  return { seam: isNum(f.seam) ? f.seam : base.fabrication.seam, pieceSeams, allowance: 0 }
 }
 
 /** 保存データを読み込む。型が合わない項目があれば理由付きで失敗させる */

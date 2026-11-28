@@ -192,6 +192,14 @@ describe('保存データ', () => {
     const r = parseDesign(old)
     expect(r.ok && r.design.fabrication.allowance).toBe(0)
   })
+  it('部品ごとの溶接線の角度を読み込み、以前のデータは上書きなしとして読み込む', () => {
+    const saved = { ...JSON.parse(JSON.stringify(defaultDesign())), fabrication: { seam: 180, pieceSeams: { 1: 90, 3: 'x' }, allowance: 0 } }
+    const r = parseDesign(saved)
+    expect(r.ok && r.design.fabrication.pieceSeams).toEqual({ 1: 90 })
+    const old = { ...JSON.parse(JSON.stringify(defaultDesign())), fabrication: { seam: 90, allowance: 0 } }
+    const r2 = parseDesign(old)
+    expect(r2.ok && r2.design.fabrication.pieceSeams).toEqual({})
+  })
   it('壊れたデータは理由付きで拒否する', () => {
     expect(parseDesign({ version: 1, points: [{ distance: 'x', diameter: 1 }, { distance: 1, diameter: 1 }] }).ok).toBe(false)
     expect(parseDesign({ version: 2 }).ok).toBe(false)

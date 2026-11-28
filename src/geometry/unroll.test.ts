@@ -122,4 +122,14 @@ describe('測定点で折った部品の継ぎ目', () => {
     const fabr = computeFabrication(stations, foldedAxis(stations, []), { seam: 180, allowance: 0 })
     expect(fabr.unrolled).toHaveLength(7)
   })
+
+  it('部品ごとに指定した溶接線の角度は、その部品だけに効く', () => {
+    const ax = foldedAxis(stations, [])
+    const all = computeFabrication(stations, ax, { seam: 180, allowance: 0 })
+    const top = computeFabrication(stations, ax, { seam: 0, allowance: 0 })
+    const mixed = computeFabrication(stations, ax, { seam: 180, pieceSeams: { 2: 0 }, allowance: 0 })
+    expect(mixed.unrolled[2].edge0_3d[0]).toEqual(top.unrolled[2].edge0_3d[0])
+    expect(mixed.unrolled[1].edge0_3d[0]).toEqual(all.unrolled[1].edge0_3d[0])
+    expect(Math.max(...mixed.mismatch)).toBeLessThan(0.05)
+  })
 })
