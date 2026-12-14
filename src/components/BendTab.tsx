@@ -2,6 +2,7 @@ import { foldParams, MAX_FOLD_DEG } from '../geometry/fold'
 import { bendProblem, draftFold, foldablePoints, useDesignStore } from '../store/designStore'
 import { useDerived } from '../store/derived'
 import { NumberField } from './NumberField'
+import { WirePanel } from './WireTrace'
 
 const DIRS = [
   { deg: 0, label: '上' },
@@ -10,8 +11,9 @@ const DIRS = [
   { deg: 270, label: '奥' },
 ]
 
-export function BendTab() {
+export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; onWireView: (v: 'photo' | '3d') => void }) {
   const design = useDesignStore((s) => s.design)
+  const wire = useDesignStore((s) => s.wire)
   const draft = useDesignStore((s) => s.draft)
   const { startBend, pickPoint, confirmPick, setPhi, confirmDir, setAmount, confirmAmount, cancelBend, removeBend, removeAllBends } = useDesignStore.getState()
   const { profile, check } = useDerived()
@@ -27,7 +29,7 @@ export function BendTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      {!draft && (
+      {!draft && !wire && (
         <button className="btn primary self-start" disabled={candidates.length === 0} onClick={startBend}>
           曲げを追加
         </button>
@@ -118,6 +120,8 @@ export function BendTab() {
           )}
         </fieldset>
       )}
+
+      <WirePanel view={wireView} onView={onWireView} />
 
       <fieldset className="group">
         <legend>曲げ一覧</legend>

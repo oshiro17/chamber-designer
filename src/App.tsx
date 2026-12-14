@@ -7,6 +7,7 @@ import { PagePreview, PrintTab } from './components/PrintTab'
 import { UnrollTab } from './components/UnrollTab'
 import { usePages } from './components/usePages'
 import { Viewer3D } from './components/Viewer3D'
+import { WirePhotoView } from './components/WireTrace'
 import { mm3ToLiters } from './geometry/profile'
 import { DerivedContext, useComputeDerived, useFabrication } from './store/derived'
 import { useDesignStore, type Tab } from './store/designStore'
@@ -26,6 +27,8 @@ export default function App() {
   const fabrication = useFabrication(derived, tab === 'unroll' || tab === 'output')
   const pages = usePages(tab === 'output' ? fabrication : null)
   const [unrollView, setUnrollView] = useState<'pattern' | '3d'>('pattern')
+  const [wireView, setWireView] = useState<'photo' | '3d'>('photo')
+  const wire = useDesignStore((s) => s.wire)
   const { result, profile, centerline } = derived
 
   const viewer =
@@ -36,6 +39,7 @@ export default function App() {
     )
 
   let view: ReactNode = viewer
+  if (tab === 'bend' && wire && wireView === 'photo') view = <WirePhotoView />
   if (tab === 'unroll' && unrollView === 'pattern') view = <PatternView fabrication={fabrication} />
   if (tab === 'output') view = <PagePreview pages={pages} />
 
@@ -43,7 +47,7 @@ export default function App() {
     tab === 'dimension' ? (
       <DimensionTab />
     ) : tab === 'bend' ? (
-      <BendTab />
+      <BendTab wireView={wireView} onWireView={setWireView} />
     ) : tab === 'unroll' ? (
       <UnrollTab fabrication={fabrication} view={unrollView} onView={setUnrollView} />
     ) : (

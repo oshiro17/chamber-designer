@@ -4,7 +4,7 @@ import { foldParams } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import { defaultDesign, newId, parseDesign } from './design'
-import { axisOf, useDesignStore } from './designStore'
+import { axisOf, designWithStations, useDesignStore } from './designStore'
 
 const S = () => useDesignStore.getState()
 const profile = () => {
@@ -203,5 +203,28 @@ describe('保存データ', () => {
   it('壊れたデータは理由付きで拒否する', () => {
     expect(parseDesign({ version: 1, points: [{ distance: 'x', diameter: 1 }, { distance: 1, diameter: 1 }] }).ok).toBe(false)
     expect(parseDesign({ version: 2 }).ok).toBe(false)
+  })
+})
+
+describe('designWithStations', () => {
+  it('もとの測定点は id ごと残し、足した点の直径は前後から直線で補う。容積は変わらない', () => {
+    const d = { ...defaultDesign(), points: [
+      { id: 'a', distance: 0, diameter: 40 },
+      { id: 'b', distance: 100, diameter: 60 },
+      { id: 'c', distance: 100, diameter: 60 },
+    ] }
+    const next = designWithStations(d, [0, 25, 100, 150, 200])
+    expect(next.points.map((p) => p.distance)).toEqual([0, 25, 75, 50, 50])
+    expect(next.points[0].id).toBe('a')
+    expect(next.points[2].id).toBe('b')
+    expect(next.points[4].id).toBe('c')
+    expect(next.points[1].diameter).toBeCloseTo(45, 9)
+    expect(next.points[3].diameter).toBeCloseTo(60, 9)
+    const vol = (x: typeof d) => {
+      const r = computeProfile(x.points, { diameterKind: x.diameterKind, thickness: x.thickness })
+      if (!r.ok) throw new Error('invalid')
+      return r.profile.volume
+    }
+    expect(vol(next)).toBeCloseTo(vol(d), 6)
   })
 })

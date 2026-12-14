@@ -3,6 +3,7 @@ import { buildFoldedCenterline, foldAngle, foldedAxis, foldFromParams, isFolded,
 import type { FabricationSettings } from '../geometry/fabrication'
 import { computeProfile, type DiameterKind, type MeasurementPoint, type Station } from '../geometry/profile'
 import { checkShape } from '../geometry/shapeCheck'
+import type { Pt2 } from '../geometry/wireTrace'
 import type { PrintSettings } from '../output/layout'
 import { defaultDesign, newId, type Design } from './design'
 
@@ -17,8 +18,18 @@ export type BendDraft =
   | { step: 'dir'; index: number; phiDeg: number }
   | { step: 'amount'; index: number; phiDeg: number; thetaDeg: number }
 
+/** 写真から読み取り中の針金。写真は保存しない */
+export interface WireTrace {
+  url: string
+  /** 入口側から順にタップした針金上の点（写真の座標 [px]） */
+  points: Pt2[]
+  /** 写真の上下を逆にして読む（写真の上がバイクの下側のとき） */
+  flip: boolean
+}
+
 interface State {
   design: Design
+  wire: WireTrace | null
   tab: Tab
   draft: BendDraft | null
   fitNonce: number
@@ -47,6 +58,14 @@ interface State {
   cancelBend: () => void
   removeBend: (id: string) => void
   removeAllBends: () => void
+
+  openWire: (url: string) => void
+  addWirePoint: (p: Pt2) => void
+  undoWirePoint: () => void
+  clearWirePoints: () => void
+  setWireFlip: (flip: boolean) => void
+  closeWire: () => void
+  applyWire: (stationS: number[], foldDeg: number[]) => void
 
   setOrient: (patch: Partial<Design['orient']>) => void
   setName: (name: string) => void
@@ -90,6 +109,47 @@ export function bendProblem(d: Design, f: Fold): string | null {
   return chk.issues.find((i) => i.level === 'error')?.message ?? null
 }
 
+/**
+ * 測定点の位置を stationS [mm] に増やした設計を返す。もとからある測定点はそのまま残し、
+ * 足した点の直径は前後の点から直線で補うので、円すい台の形は変わらない
+ */
+export function designWithStations(d: Design, stationS: number[]): Design {
+  const pr = profileOf(d)
+  if (!pr.ok) return d
+  const old = pr.profile.stations.map((st) => st.s)
+  const points: MeasurementPoint[] = []
+  let j = 0
+  stationS.forEach((s, i) => {
+    while (j < old.length - 1 && old[j + 1] <= s + 1e-6) j++
+    const distance = i === 0 ? 0 : s - stationS[i - 1]
+    if (Math.abs(old[j] - s) <= 1e-6) {
+      points.push({ ...d.points[j], distance })
+      return
+    }
+    const t = (s - old[j]) / (old[j + 1] - old[j])
+    points.push({ id: newId(), distance, diameter: d.points[j].diameter + t * (d.points[j + 1].diameter - d.points[j].diameter) })
+  })
+  return { ...d, points }
+}
+
+/** 針金から読んだ折れ角 [deg]（写真で反時計回りが正）を、測定点ごとの折れにする */
+export function wireFolds(d: Design, foldDeg: number[], flip: boolean): Fold[] {
+  return foldablePoints(d)
+    .filter((i) => Math.abs(foldDeg[i] ?? 0) >= 0.05)
+    .map((i) => foldFromParams(newId('f'), d.points[i].id, foldDeg[i] >= 0 !== flip ? 0 : 180, Math.abs(foldDeg[i])))
+}
+
+/** 折れの組をまとめて置き換えても製作できるかを調べる。問題があれば理由を返す */
+export function foldsProblem(d: Design, folds: Fold[]): string | null {
+  const pr = profileOf(d)
+  if (!pr.ok) return '寸法にエラーがあります'
+  const over = d.points.map((p, i) => ({ i, f: folds.find((x) => x.pointId === p.id) })).filter((x) => x.f && foldAngle(x.f) > (MAX_FOLD_DEG * Math.PI) / 180 + 1e-9)
+  if (over.length > 0) return `測定点 ${over.map((x) => `No.${x.i + 1}`).join('、')} の折れ角が ${MAX_FOLD_DEG}° を超えています。前後に測定点を挿入してください`
+  const stations = pr.profile.stations
+  const chk = checkShape(buildFoldedCenterline(stations, foldedAxis(stations, foldsByIndex({ ...d, folds }))), stations)
+  return chk.issues.find((i) => i.level === 'error')?.message ?? null
+}
+
 export const useDesignStore = create<State>((set, get) => {
   const edit = (fn: (d: Design) => Design) => set({ design: fn(get().design), message: '' })
   const locked = () => {
@@ -102,6 +162,7 @@ export const useDesignStore = create<State>((set, get) => {
 
   return {
     design: defaultDesign(),
+    wire: null,
     tab: 'dimension',
     draft: null,
     fitNonce: 0,
@@ -202,6 +263,46 @@ export const useDesignStore = create<State>((set, get) => {
     cancelBend: () => set({ draft: null, message: '' }),
     removeBend: (id) => edit((d) => ({ ...d, folds: d.folds.filter((f) => f.id !== id) })),
     removeAllBends: () => edit((d) => ({ ...d, folds: [] })),
+
+    openWire: (url) => {
+      const old = get().wire
+      if (old) URL.revokeObjectURL(old.url)
+      set({ wire: { url, points: [], flip: false }, draft: null, message: '入口側の端から順に、針金の上をタップしてください' })
+    },
+    addWirePoint: (p) => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, points: [...w.points, p] } })
+    },
+    undoWirePoint: () => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, points: w.points.slice(0, -1) } })
+    },
+    clearWirePoints: () => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, points: [] } })
+    },
+    setWireFlip: (flip) => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, flip } })
+    },
+    closeWire: () => {
+      const w = get().wire
+      if (w) URL.revokeObjectURL(w.url)
+      set({ wire: null, message: '' })
+    },
+    applyWire: (stationS, foldDeg) => {
+      const { design, wire } = get()
+      if (!wire) return
+      const next = designWithStations(design, stationS)
+      const folds = wireFolds(next, foldDeg, wire.flip)
+      const problem = foldsProblem(next, folds)
+      if (problem) {
+        set({ message: `反映できません: ${problem}` })
+        return
+      }
+      const added = next.points.length - design.points.length
+      set({ design: { ...next, folds }, message: `針金の形を反映しました（曲げ ${folds.length} か所${added > 0 ? `、測定点を ${added} 点追加` : ''}）` })
+    },
 
     setName: (name) => edit((d) => ({ ...d, name })),
     setOrient: (patch) => edit((d) => ({ ...d, orient: { ...d.orient, ...patch } })),

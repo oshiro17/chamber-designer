@@ -1,0 +1,156 @@
+/** 写真上の座標 [px]（右が +x、下が +y） */
+export type Pt2 = readonly [number, number]
+
+const DEG = 180 / Math.PI
+
+export function polylineLength(pts: readonly Pt2[]): number {
+  let l = 0
+  for (let k = 0; k + 1 < pts.length; k++) l += Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1])
+  return l
+}
+
+export interface WireFit {
+  /** 写真 1px あたりの mm */
+  mmPerPx: number
+  /** 各測定点の位置（写真の座標 [px]） */
+  vertices: Pt2[]
+  /** 各測定点での折れ角 [deg]。写真で見て反時計回りが正。先頭と末尾は 0 */
+  foldDeg: number[]
+  /** 各区間で、針金がまっすぐな部品から最も離れる距離 [mm] */
+  segDeviation: number[]
+}
+
+/** 点 c を中心とする半径 r の円と、線分 a→b の交点のうち、u ≥ uMin で最も先のもの */
+function exitParam(a: Pt2, b: Pt2, c: Pt2, r: number, uMin: number): number | null {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const fx = a[0] - c[0]
+  const fy = a[1] - c[1]
+  const A = dx * dx + dy * dy
+  if (A === 0) return null
+  const B = 2 * (fx * dx + fy * dy)
+  const C = fx * fx + fy * fy - r * r
+  const disc = B * B - 4 * A * C
+  if (disc < 0) return null
+  const u = (-B + Math.sqrt(disc)) / (2 * A)
+  return u >= uMin - 1e-12 && u <= 1 + 1e-12 ? Math.max(u, uMin) : null
+}
+
+function distToSegment(p: Pt2, a: Pt2, b: Pt2): number {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const l2 = dx * dx + dy * dy
+  const u = l2 === 0 ? 0 : Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2))
+  return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dy)
+}
+
+/** 入口から順に、前の測定点から区間の長さだけ離れた針金上の点を次の測定点にする。届かなければ null */
+function walk(trace: readonly Pt2[], stationS: readonly number[], mmPerPx: number): { vertices: Pt2[]; params: number[] } | null {
+  const vertices: Pt2[] = [trace[0]]
+  // 各測定点がなぞり線のどこにあるか（線分の番号 + 線分内の比率）
+  const params = [0]
+  // 針金上の現在位置（線分の番号と線分内の比率）
+  let k = 0
+  let u = 0
+  for (let j = 1; j < stationS.length; j++) {
+    const prev = vertices[j - 1]
+    const r = (stationS[j] - stationS[j - 1]) / mmPerPx
+    let found: Pt2 | null = null
+    while (k < trace.length - 1) {
+      const e = exitParam(trace[k], trace[k + 1], prev, r, u)
+      if (e !== null) {
+        u = e
+        found = [trace[k][0] + u * (trace[k + 1][0] - trace[k][0]), trace[k][1] + u * (trace[k + 1][1] - trace[k][1])]
+        break
+      }
+      k++
+      u = 0
+    }
+    if (!found) return null
+    vertices.push(found)
+    params.push(k + u)
+  }
+  return { vertices, params }
+}
+
+/**
+ * なぞった針金に測定点を載せ、各測定点での折れ角を求める。
+ * 部品の端（測定点）はすべて針金の上に乗り、入口と出口は針金の両端に一致するように縮尺を決める。
+ * 部品はまっすぐなので、曲がった針金の長さよりチャンバーの全長が少し短い縮尺になる。
+ */
+export function fitWire(trace: readonly Pt2[], stationS: readonly number[]): WireFit | null {
+  const n = stationS.length
+  const wireLen = polylineLength(trace)
+  const total = stationS[n - 1] - stationS[0]
+  if (trace.length < 2 || n < 2 || !(wireLen > 0) || !(total > 0)) return null
+  const tip = trace[trace.length - 1]
+  if (Math.hypot(tip[0] - trace[0][0], tip[1] - trace[0][1]) === 0) return null
+
+  // 縮尺が大きいほど区間は写真上で短くなり、最後まで針金に収まる。収まる最小の縮尺を二分法で求める
+  let lo = total / wireLen
+  if (walk(trace, stationS, lo)) lo *= 0.999
+  let hi = lo
+  while (!walk(trace, stationS, hi)) {
+    hi *= 2
+    if (hi > lo * 1e6) return null
+  }
+  for (let it = 0; it < 60; it++) {
+    const mid = (lo + hi) / 2
+    if (walk(trace, stationS, mid)) hi = mid
+    else lo = mid
+  }
+  const mmPerPx = hi
+  const { vertices, params } = walk(trace, stationS, mmPerPx)!
+  vertices[n - 1] = tip
+  params[n - 1] = trace.length - 1
+
+  const foldDeg = vertices.map((_, j) => {
+    if (j === 0 || j === n - 1) return 0
+    const ax = vertices[j][0] - vertices[j - 1][0]
+    const ay = vertices[j][1] - vertices[j - 1][1]
+    const bx = vertices[j + 1][0] - vertices[j][0]
+    const by = vertices[j + 1][1] - vertices[j][1]
+    // 写真の y は下向きなので、上向きに直してから符号付きの角度を取る
+    return Math.atan2(-(ax * by - ay * bx), ax * bx + ay * by) * DEG
+  })
+
+  // 区間の両端の間にあるタップ点が、まっすぐな部品からどれだけ離れているか
+  const segDeviation = vertices.slice(1).map((b, j) => {
+    const a = vertices[j]
+    let d = 0
+    for (let m = Math.ceil(params[j]); m <= params[j + 1] && m < trace.length; m++) d = Math.max(d, distToSegment(trace[m], a, b))
+    return d * mmPerPx
+  })
+
+  return { mmPerPx, vertices, foldDeg, segDeviation }
+}
+
+export interface WireRefine {
+  /** 点を足したあとの測定点の位置 s [mm] */
+  stationS: number[]
+  fit: WireFit
+  /** ずれが残っているが、部品が短くなりすぎるため分けなかった区間の番号 */
+  stuck: number[]
+}
+
+/** ずれが tol [mm] を超える区間を二等分して測定点を足し、読み取り直すことを繰り返す。部品は minLen [mm] より短くしない */
+export function refineForWire(trace: readonly Pt2[], stationS: readonly number[], tol = 3, minLen = 25, maxRounds = 12): WireRefine | null {
+  let s = [...stationS]
+  let fit = fitWire(trace, s)
+  if (!fit) return null
+  for (let round = 0; round < maxRounds; round++) {
+    const split = fit.segDeviation.map((d, j) => d > tol && (s[j + 1] - s[j]) / 2 >= minLen)
+    if (!split.includes(true)) break
+    const next: number[] = []
+    for (let j = 0; j < s.length; j++) {
+      next.push(s[j])
+      if (split[j]) next.push((s[j] + s[j + 1]) / 2)
+    }
+    const nf = fitWire(trace, next)
+    if (!nf) break
+    s = next
+    fit = nf
+  }
+  const stuck = fit.segDeviation.map((d, j) => (d > tol ? j : -1)).filter((j) => j >= 0)
+  return { stationS: s, fit, stuck }
+}
