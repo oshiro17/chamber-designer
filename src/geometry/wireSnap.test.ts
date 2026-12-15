@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { darkness, snapTrace, type Gray } from './wireSnap'
+import { darkness, detectWire, snapTrace, type Gray } from './wireSnap'
 import type { Pt2 } from './wireTrace'
 
 /** 灰色の床に、太さ 4px の暗い曲線（中心 y = cy + amp·sin(x/period)）を x0〜x1 に描く */
@@ -45,5 +45,24 @@ describe('snapTrace', () => {
     for (let x = 30; x <= 370; x += 40) hint.push([x, curve(x)])
     const r = snapTrace(img, hint)!
     expect(r.weak.length).toBeGreaterThan(10)
+  })
+})
+
+describe('detectWire', () => {
+  it('タップなしで、床の汚れより長い針金を見つける', () => {
+    const g = canvas(400, 300, curve, 20, 380)
+    // 短い汚れの線と、大きめの黒い塊
+    for (let x = 50; x < 90; x++) for (let y = 40; y < 43; y++) g.data[y * 400 + x] = 50
+    for (let x = 300; x < 340; x++) for (let y = 250; y < 290; y++) g.data[y * 400 + x] = 30
+    const pts = detectWire(darkness(g))!
+    const xs = pts.map((p) => p[0])
+    expect(Math.min(...xs)).toBeLessThan(30)
+    expect(Math.max(...xs)).toBeGreaterThan(370)
+    for (const [x, y] of pts) if (x > 25 && x < 375) expect(Math.abs(y - curve(x))).toBeLessThan(2)
+  })
+
+  it('針金らしい線がなければ null', () => {
+    const g = canvas(400, 300, curve, 0, -1)
+    expect(detectWire(darkness(g))).toBeNull()
   })
 })

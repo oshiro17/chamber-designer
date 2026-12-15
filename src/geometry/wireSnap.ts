@@ -199,3 +199,97 @@ export function snapTrace(dark: Gray, hint: readonly Pt2[], opt: SnapOptions = {
   const weak = allStrength.map((v, i) => (v < thr ? i : -1)).filter((i) => i >= 0)
   return { points: smooth, weak }
 }
+
+/**
+ * 写真全体から針金を探す。暗い画素のつながりのうち、端から端までの道のりが最も長いものを針金とみなし、
+ * その道のりを目印にして snapTrace で線の中心に合わせる。見つからなければ null
+ */
+export function detectWire(dark: Gray): Pt2[] | null {
+  const { w, h, data } = dark
+  const N = w * h
+  // 暗さの上位 0.5% の値の半分をしきい値にする（針金は写真のごく一部なので）
+  const hist = new Uint32Array(256)
+  for (let i = 0; i < N; i++) hist[Math.min(255, Math.floor(data[i]))]++
+  let acc = 0
+  let p995 = 255
+  for (let v = 255; v >= 0; v--) {
+    acc += hist[v]
+    if (acc >= N * 0.005) {
+      p995 = v
+      break
+    }
+  }
+  const thr = Math.max(10, p995 * 0.5)
+
+  // 細い切れ目をつなぐため、しきい値を超えた画素を 1px 太らせる
+  const raw = new Uint8Array(N)
+  for (let i = 0; i < N; i++) raw[i] = data[i] >= thr ? 1 : 0
+  const mask = new Uint8Array(N)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      if (!raw[y * w + x]) continue
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const X = x + dx
+          const Y = y + dy
+          if (X >= 0 && Y >= 0 && X < w && Y < h) mask[Y * w + X] = 1
+        }
+    }
+
+  const label = new Int32Array(N).fill(-1)
+  const dist = new Int32Array(N)
+  const parent = new Int32Array(N)
+  const queue = new Int32Array(N)
+  const NB = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1]
+  const inside = (i: number, j: number) => {
+    const xi = i % w
+    const xj = j % w
+    return j >= 0 && j < N && Math.abs(xi - xj) <= 1
+  }
+
+  /** start から同じつながりの中を幅優先でたどり、最も遠い画素を返す。訪れた画素には comp を付ける */
+  const bfs = (start: number, comp: number, stamp: Int32Array, mark: number): number => {
+    let head = 0
+    let tail = 0
+    queue[tail++] = start
+    stamp[start] = mark
+    dist[start] = 0
+    parent[start] = -1
+    label[start] = comp
+    let far = start
+    while (head < tail) {
+      const i = queue[head++]
+      if (dist[i] > dist[far]) far = i
+      for (const d of NB) {
+        const j = i + d
+        if (!inside(i, j) || !mask[j] || stamp[j] === mark) continue
+        stamp[j] = mark
+        label[j] = comp
+        dist[j] = dist[i] + 1
+        parent[j] = i
+        queue[tail++] = j
+      }
+    }
+    return far
+  }
+
+  const stamp = new Int32Array(N).fill(-1)
+  let mark = 0
+  let best: { a: number; b: number; len: number } | null = null
+  let comp = 0
+  for (let s = 0; s < N; s++) {
+    if (!mask[s] || label[s] !== -1) continue
+    const a = bfs(s, comp, stamp, mark++)
+    const b = bfs(a, comp, stamp, mark++)
+    if (!best || dist[b] > best.len) best = { a, b, len: dist[b] }
+    comp++
+  }
+  if (!best || best.len < 0.2 * Math.max(w, h)) return null
+
+  // 最も長いつながりの両端の間の道のりを取り出す
+  bfs(best.a, -2, stamp, mark++)
+  const path: Pt2[] = []
+  for (let i = best.b; i !== -1; i = parent[i]) path.push([i % w, Math.floor(i / w)])
+  const hint = resample(path, 6)
+  return snapTrace(dark, hint, { radius: 8 })?.points ?? null
+}

@@ -30,6 +30,12 @@ export interface WireTrace {
   flipV: boolean
   /** なぞった点を目印に、写真の針金に吸い付けた線を使う */
   snap: boolean
+  /** auto = 写真から自動で見つけた線を使う、tap = タップした点を使う */
+  mode: 'auto' | 'tap'
+  /** 自動で見つけた線（写真の座標）。undefined は探している途中、null は見つからなかった */
+  autoTrace: Pt2[] | null | undefined
+  /** 自動で見つけた線でよいと確認済み */
+  autoOk: boolean
 }
 
 /** 反転が片方だけなら写真は裏返しで、曲がる向きの上下が逆になる。回転では変わらない */
@@ -75,6 +81,9 @@ interface State {
   rotateWire: () => void
   toggleWireFlip: (axis: 'h' | 'v') => void
   setWireSnap: (snap: boolean) => void
+  setAutoTrace: (trace: Pt2[] | null) => void
+  confirmAutoTrace: () => void
+  switchToTapMode: () => void
   closeWire: () => void
   applyWire: (stationS: number[], foldDeg: number[]) => void
 
@@ -278,11 +287,11 @@ export const useDesignStore = create<State>((set, get) => {
     openWire: (url) => {
       const old = get().wire
       if (old) URL.revokeObjectURL(old.url)
-      set({ wire: { url, points: [], rot: 0, flipH: false, flipV: false, snap: true }, draft: null, message: '入口側の端から順に、針金に沿って大まかにタップしてください' })
+      set({ wire: { url, points: [], rot: 0, flipH: false, flipV: false, snap: true, mode: 'auto', autoTrace: undefined, autoOk: false }, draft: null, message: '写真から針金を探しています' })
     },
     addWirePoint: (p) => {
       const w = get().wire
-      if (w) set({ wire: { ...w, points: [...w.points, p] } })
+      if (w?.mode === 'tap') set({ wire: { ...w, points: [...w.points, p] } })
     },
     undoWirePoint: () => {
       const w = get().wire
@@ -294,11 +303,27 @@ export const useDesignStore = create<State>((set, get) => {
     },
     reverseWirePoints: () => {
       const w = get().wire
-      if (w) set({ wire: { ...w, points: [...w.points].reverse() } })
+      if (!w) return
+      if (w.mode === 'auto' && w.autoTrace) set({ wire: { ...w, autoTrace: [...w.autoTrace].reverse() } })
+      else set({ wire: { ...w, points: [...w.points].reverse() } })
     },
     rotateWire: () => {
       const w = get().wire
       if (w) set({ wire: { ...w, rot: ((w.rot + 90) % 360) as WireTrace['rot'] } })
+    },
+    setAutoTrace: (autoTrace) => {
+      const w = get().wire
+      if (!w) return
+      if (autoTrace) set({ wire: { ...w, autoTrace }, message: '黄色の線が針金に重なっているか確認してください' })
+      else set({ wire: { ...w, autoTrace: null, mode: 'tap' }, message: '針金を自動で見つけられませんでした。入口側の端から順に、針金に沿って大まかにタップしてください' })
+    },
+    confirmAutoTrace: () => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, autoOk: true }, message: '' })
+    },
+    switchToTapMode: () => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, mode: 'tap', points: [] }, message: '入口側の端から順に、針金に沿って大まかにタップしてください' })
     },
     setWireSnap: (snap) => {
       const w = get().wire

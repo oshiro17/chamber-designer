@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { MAX_FOLD_DEG } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
-import { darkness, snapTrace, type Gray } from '../geometry/wireSnap'
+import { darkness, detectWire, snapTrace, type Gray } from '../geometry/wireSnap'
 import { refineForWire, type Pt2, type WireRefine } from '../geometry/wireTrace'
 import type { Design } from '../store/design'
 import { designWithStations, foldablePoints, foldsProblem, useDesignStore, wireFolds, wireMirrored, type WireTrace } from '../store/designStore'
@@ -48,7 +48,8 @@ function loadDark(url: string): Promise<DarkMap | null> {
   return p
 }
 
-function useDark(url: string | undefined): DarkMap | null {
+/** 解析が終わるまでは undefined、写真を読めなければ null */
+function useDark(url: string | undefined): DarkMap | null | undefined {
   const [map, setMap] = useState<{ url: string; m: DarkMap | null } | null>(null)
   useEffect(() => {
     if (!url) return
@@ -58,7 +59,7 @@ function useDark(url: string | undefined): DarkMap | null {
       alive = false
     }
   }, [url])
-  return map && map.url === url ? map.m : null
+  return map && map.url === url ? map.m : undefined
 }
 
 interface WireResult {
@@ -78,11 +79,13 @@ function useWireRefine(): WireResult | null {
   const points = useDesignStore((s) => s.wire?.points)
   const snap = useDesignStore((s) => s.wire?.snap ?? false)
   const url = useDesignStore((s) => s.wire?.url)
+  const mode = useDesignStore((s) => s.wire?.mode)
+  const autoTrace = useDesignStore((s) => s.wire?.autoTrace)
   const design = useDesignStore((s) => s.design)
   const { profile } = useDerived()
-  const dm = useDark(snap ? url : undefined)
+  const dm = useDark(snap && mode === 'tap' ? url : undefined)
   const snapped = useMemo(() => {
-    if (!snap || !dm || !points || points.length < 2) return null
+    if (mode !== 'tap' || !snap || !dm || !points || points.length < 2) return null
     const r = snapTrace(
       dm.dark,
       points.map(([x, y]) => [x * dm.scale, y * dm.scale] as Pt2),
@@ -90,10 +93,10 @@ function useWireRefine(): WireResult | null {
     if (!r) return null
     const back = (p: Pt2): Pt2 => [p[0] / dm.scale, p[1] / dm.scale]
     return { trace: r.points.map(back), weak: r.weak.map((i) => back(r.points[i])) }
-  }, [snap, dm, points])
+  }, [snap, dm, points, mode])
   return useMemo(() => {
-    if (!points || !profile || points.length < 2) return null
-    const trace = snapped?.trace ?? points
+    const trace = mode === 'auto' ? autoTrace : (snapped?.trace ?? points)
+    if (!trace || !profile || trace.length < 2) return null
     const refine = refineForWire(trace, profile.stations.map((st) => st.s), 3, MIN_PIECE)
     if (!refine) return null
     const next = designWithStations(design, refine.stationS)
@@ -103,10 +106,10 @@ function useWireRefine(): WireResult | null {
       next,
       outer: pr.ok ? pr.profile.stations.map((st) => st.outer) : [],
       trace,
-      weak: snapped?.weak ?? [],
-      pending: snap && !snapped,
+      weak: mode === 'tap' ? (snapped?.weak ?? []) : [],
+      pending: mode === 'tap' && snap && !snapped,
     }
-  }, [points, profile, design, snapped, snap])
+  }, [points, profile, design, snapped, snap, mode, autoTrace])
 }
 
 /** 写真の座標 → 表示の座標。反転してから時計回りに回す */
@@ -209,22 +212,24 @@ export function WirePhotoView() {
 
   return (
     <div className="h-full bg-[#222]">
-      <svg ref={svgRef} viewBox={`0 0 ${vt.vw} ${vt.vh}`} className="h-full w-full cursor-crosshair touch-manipulation" onClick={onClick}>
+      <svg ref={svgRef} viewBox={`0 0 ${vt.vw} ${vt.vh}`} className={`h-full w-full touch-manipulation ${wire.mode === 'tap' ? 'cursor-crosshair' : ''}`} onClick={onClick}>
         <g transform={vt.matrix}>
           <image href={wire.url} width={size.w} height={size.h} />
         </g>
         {pieces.map((pts, j) => (
           <polygon key={j} points={pts} fill="rgba(239,68,68,0.28)" stroke="#ef4444" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         ))}
-        <polyline points={line(wire.points)} fill="none" stroke="#2b7fff" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
-        {wire.snap && result && !result.pending && (
+        {wire.mode === 'tap' && (
+          <polyline points={line(wire.points)} fill="none" stroke="#2b7fff" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+        )}
+        {(wire.mode === 'auto' || wire.snap) && result && !result.pending && (
           <polyline points={line(result.trace)} fill="none" stroke="#facc15" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
         )}
         {result?.weak.map((p, i) => {
           const q = vt.to(p)
           return <circle key={`w${i}`} cx={q[0]} cy={q[1]} r={r * 0.5} fill="#f97316" />
         })}
-        {wire.points.map((p, i) => {
+        {wire.mode === 'tap' && wire.points.map((p, i) => {
           const q = vt.to(p)
           return <circle key={i} cx={q[0]} cy={q[1]} r={r * 0.6} fill={i === 0 ? '#16a34a' : '#2b7fff'} />
         })}
@@ -245,11 +250,21 @@ export function WirePhotoView() {
 export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 'photo' | '3d') => void }) {
   const design = useDesignStore((s) => s.design)
   const wire = useDesignStore((s) => s.wire)
-  const { openWire, undoWirePoint, clearWirePoints, reverseWirePoints, rotateWire, toggleWireFlip, setWireSnap, closeWire, applyWire } = useDesignStore.getState()
+  const { openWire, undoWirePoint, clearWirePoints, reverseWirePoints, rotateWire, toggleWireFlip, setWireSnap, setAutoTrace, confirmAutoTrace, switchToTapMode, closeWire, applyWire } =
+    useDesignStore.getState()
   const draft = useDesignStore((s) => s.draft)
   const { profile } = useDerived()
   const result = useWireRefine()
   const fileRef = useRef<HTMLInputElement>(null)
+  const searching = wire?.mode === 'auto' && wire.autoTrace === undefined
+  const dm = useDark(searching ? wire?.url : undefined)
+
+  // 写真を選んだら、まずタップなしで針金を探す
+  useEffect(() => {
+    if (!searching || dm === undefined) return
+    const found = dm ? detectWire(dm.dark) : null
+    setAutoTrace(found && dm ? found.map(([x, y]) => [x / dm.scale, y / dm.scale] as Pt2) : null)
+  }, [searching, dm, setAutoTrace])
 
   if (!wire) {
     return (
@@ -290,10 +305,37 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
   return (
     <fieldset className="group">
       <legend>針金の写真から読み取る</legend>
-      <p>入口側の端から順に、針金に沿って大まかにタップしてください（青い点線）。曲がり角ごとに 5〜10 点ほどで足ります。タップを目印に写真の針金を探して吸い付けた線が黄色、入力した寸法どおりの太さのチャンバーが赤い帯です。</p>
-      <label className="mt-2 flex items-center gap-1">
-        <input type="checkbox" checked={wire.snap} onChange={(e) => setWireSnap(e.target.checked)} /> 写真の針金に吸い付ける（外すと、タップした点をそのまま使います）
-      </label>
+      {wire.mode === 'auto' && searching && <p>写真から針金を探しています…</p>}
+      {wire.mode === 'auto' && !searching && !wire.autoOk && (
+        <div className="rounded border-2 border-[#facc15] bg-[#fefce8] p-2">
+          <p className="font-bold">この線で合っていますか？</p>
+          <p className="text-sm">写真の針金に、黄色の線が端から端まで重なっているかを見てください。</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className="btn primary" onClick={confirmAutoTrace}>
+              はい、この線で進める
+            </button>
+            <button className="btn" onClick={switchToTapMode}>
+              いいえ、タップで指定する
+            </button>
+          </div>
+        </div>
+      )}
+      {wire.mode === 'auto' && wire.autoOk && (
+        <p>
+          写真から見つけた線（黄色）で計算しています。{' '}
+          <button className="btn !min-h-7 !px-2" onClick={switchToTapMode}>
+            タップで指定し直す
+          </button>
+        </p>
+      )}
+      {wire.mode === 'tap' && (
+        <>
+          <p>入口側の端から順に、針金に沿って大まかにタップしてください（青い点線）。曲がり角ごとに 5〜10 点ほどで足ります。タップを目印に写真の針金を探して吸い付けた線が黄色、入力した寸法どおりの太さのチャンバーが赤い帯です。</p>
+          <label className="mt-2 flex items-center gap-1">
+            <input type="checkbox" checked={wire.snap} onChange={(e) => setWireSnap(e.target.checked)} /> 写真の針金に吸い付ける（外すと、タップした点をそのまま使います）
+          </label>
+        </>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button className={`btn ${view === 'photo' ? 'on' : ''}`} onClick={() => onView('photo')}>
           写真
@@ -301,16 +343,20 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
         <button className={`btn ${view === '3d' ? 'on' : ''}`} onClick={() => onView('3d')}>
           3D
         </button>
-        <span className="pl-2">{wire.points.length} 点</span>
-        <button className="btn" disabled={wire.points.length === 0} onClick={undoWirePoint}>
-          1 点戻す
-        </button>
-        <button className="btn" disabled={wire.points.length === 0} onClick={clearWirePoints}>
-          やり直す
-        </button>
+        {wire.mode === 'tap' && (
+          <>
+            <span className="pl-2">{wire.points.length} 点</span>
+            <button className="btn" disabled={wire.points.length === 0} onClick={undoWirePoint}>
+              1 点戻す
+            </button>
+            <button className="btn" disabled={wire.points.length === 0} onClick={clearWirePoints}>
+              やり直す
+            </button>
+          </>
+        )}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button className="btn" disabled={wire.points.length < 2} onClick={reverseWirePoints}>
+        <button className="btn" disabled={!result} onClick={reverseWirePoints}>
           入口と出口を入れ替える
         </button>
         <button className="btn" onClick={rotateWire}>
@@ -367,7 +413,7 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
       )}
 
       <div className="mt-2 flex gap-2">
-        <button className="btn primary" disabled={!fit || !!problem || !!result?.pending} onClick={() => result && applyWire(result.refine.stationS, result.refine.fit.foldDeg)}>
+        <button className="btn primary" disabled={!fit || !!problem || !!result?.pending || (wire.mode === 'auto' && !wire.autoOk)} onClick={() => result && applyWire(result.refine.stationS, result.refine.fit.foldDeg)}>
           曲げに反映
         </button>
         <button
