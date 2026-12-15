@@ -23,9 +23,15 @@ export interface WireTrace {
   url: string
   /** 入口側から順にタップした針金上の点（写真の座標 [px]） */
   points: Pt2[]
-  /** 写真の上下を逆にして読む（写真の上がバイクの下側のとき） */
-  flip: boolean
+  /** 写真の表示の回転 [deg]（時計回り） */
+  rot: 0 | 90 | 180 | 270
+  /** 写真の表示の左右反転・上下反転（回転より先にかける） */
+  flipH: boolean
+  flipV: boolean
 }
+
+/** 反転が片方だけなら写真は裏返しで、曲がる向きの上下が逆になる。回転では変わらない */
+export const wireMirrored = (w: Pick<WireTrace, 'flipH' | 'flipV'>): boolean => w.flipH !== w.flipV
 
 interface State {
   design: Design
@@ -63,7 +69,9 @@ interface State {
   addWirePoint: (p: Pt2) => void
   undoWirePoint: () => void
   clearWirePoints: () => void
-  setWireFlip: (flip: boolean) => void
+  reverseWirePoints: () => void
+  rotateWire: () => void
+  toggleWireFlip: (axis: 'h' | 'v') => void
   closeWire: () => void
   applyWire: (stationS: number[], foldDeg: number[]) => void
 
@@ -133,10 +141,10 @@ export function designWithStations(d: Design, stationS: number[]): Design {
 }
 
 /** 針金から読んだ折れ角 [deg]（写真で反時計回りが正）を、測定点ごとの折れにする */
-export function wireFolds(d: Design, foldDeg: number[], flip: boolean): Fold[] {
+export function wireFolds(d: Design, foldDeg: number[], mirrored: boolean): Fold[] {
   return foldablePoints(d)
     .filter((i) => Math.abs(foldDeg[i] ?? 0) >= 0.05)
-    .map((i) => foldFromParams(newId('f'), d.points[i].id, foldDeg[i] >= 0 !== flip ? 0 : 180, Math.abs(foldDeg[i])))
+    .map((i) => foldFromParams(newId('f'), d.points[i].id, foldDeg[i] >= 0 !== mirrored ? 0 : 180, Math.abs(foldDeg[i])))
 }
 
 /** 折れの組をまとめて置き換えても製作できるかを調べる。問題があれば理由を返す */
@@ -267,7 +275,7 @@ export const useDesignStore = create<State>((set, get) => {
     openWire: (url) => {
       const old = get().wire
       if (old) URL.revokeObjectURL(old.url)
-      set({ wire: { url, points: [], flip: false }, draft: null, message: '入口側の端から順に、針金の上をタップしてください' })
+      set({ wire: { url, points: [], rot: 0, flipH: false, flipV: false }, draft: null, message: '入口側の端から順に、針金の上をタップしてください' })
     },
     addWirePoint: (p) => {
       const w = get().wire
@@ -281,9 +289,17 @@ export const useDesignStore = create<State>((set, get) => {
       const w = get().wire
       if (w) set({ wire: { ...w, points: [] } })
     },
-    setWireFlip: (flip) => {
+    reverseWirePoints: () => {
       const w = get().wire
-      if (w) set({ wire: { ...w, flip } })
+      if (w) set({ wire: { ...w, points: [...w.points].reverse() } })
+    },
+    rotateWire: () => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, rot: ((w.rot + 90) % 360) as WireTrace['rot'] } })
+    },
+    toggleWireFlip: (axis) => {
+      const w = get().wire
+      if (w) set({ wire: axis === 'h' ? { ...w, flipH: !w.flipH } : { ...w, flipV: !w.flipV } })
     },
     closeWire: () => {
       const w = get().wire
@@ -294,7 +310,7 @@ export const useDesignStore = create<State>((set, get) => {
       const { design, wire } = get()
       if (!wire) return
       const next = designWithStations(design, stationS)
-      const folds = wireFolds(next, foldDeg, wire.flip)
+      const folds = wireFolds(next, foldDeg, wireMirrored(wire))
       const problem = foldsProblem(next, folds)
       if (problem) {
         set({ message: `反映できません: ${problem}` })

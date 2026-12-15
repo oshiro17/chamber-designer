@@ -1,29 +1,53 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { MAX_FOLD_DEG } from '../geometry/fold'
-import { refineForWire, type WireRefine } from '../geometry/wireTrace'
+import { computeProfile } from '../geometry/profile'
+import { refineForWire, type Pt2, type WireRefine } from '../geometry/wireTrace'
 import type { Design } from '../store/design'
-import { designWithStations, foldablePoints, foldsProblem, useDesignStore, wireFolds } from '../store/designStore'
+import { designWithStations, foldablePoints, foldsProblem, useDesignStore, wireFolds, wireMirrored, type WireTrace } from '../store/designStore'
 import { useDerived } from '../store/derived'
 
 const MIN_PIECE = 25
 
-/** 写真から読み取り、ずれの大きい区間に測定点を足した結果。next は点を足したあとの設計 */
-function useWireRefine(): { refine: WireRefine; next: Design } | null {
+/** 写真から読み取り、ずれの大きい区間に測定点を足した結果。next は点を足したあとの設計、outer は各測定点の外径 [mm] */
+function useWireRefine(): { refine: WireRefine; next: Design; outer: number[] } | null {
   const points = useDesignStore((s) => s.wire?.points)
   const design = useDesignStore((s) => s.design)
   const { profile } = useDerived()
   return useMemo(() => {
     if (!points || !profile || points.length < 2) return null
     const refine = refineForWire(points, profile.stations.map((st) => st.s), 3, MIN_PIECE)
-    return refine ? { refine, next: designWithStations(design, refine.stationS) } : null
+    if (!refine) return null
+    const next = designWithStations(design, refine.stationS)
+    const pr = computeProfile(next.points, { diameterKind: next.diameterKind, thickness: next.thickness })
+    return { refine, next, outer: pr.ok ? pr.profile.stations.map((st) => st.outer) : [] }
   }, [points, profile, design])
 }
 
-/** 針金の写真。タップでなぞり、読み取った測定点の位置を重ねて表示する */
+/** 写真の座標 → 表示の座標。反転してから時計回りに回す */
+function viewTransform(w: Pick<WireTrace, 'rot' | 'flipH' | 'flipV'>, W: number, H: number) {
+  const to = ([x0, y0]: Pt2): Pt2 => {
+    const x = w.flipH ? W - x0 : x0
+    const y = w.flipV ? H - y0 : y0
+    if (w.rot === 90) return [H - y, x]
+    if (w.rot === 180) return [W - x, H - y]
+    if (w.rot === 270) return [y, W - x]
+    return [x, y]
+  }
+  const o = to([0, 0])
+  const ex = to([1, 0])
+  const ey = to([0, 1])
+  const [a, b, c, d] = [ex[0] - o[0], ex[1] - o[1], ey[0] - o[0], ey[1] - o[1]]
+  const det = a * d - b * c
+  const from = ([X, Y]: Pt2): Pt2 => [(d * (X - o[0]) - c * (Y - o[1])) / det, (-b * (X - o[0]) + a * (Y - o[1])) / det]
+  const side = w.rot === 90 || w.rot === 270
+  return { to, from, matrix: `matrix(${a} ${b} ${c} ${d} ${o[0]} ${o[1]})`, vw: side ? H : W, vh: side ? W : H }
+}
+
+/** 針金の写真。タップでなぞり、入力済みの寸法どおりの太さでチャンバーの輪郭を重ねる */
 export function WirePhotoView() {
   const wire = useDesignStore((s) => s.wire)
   const addWirePoint = useDesignStore((s) => s.addWirePoint)
-  const fit = useWireRefine()?.refine.fit
+  const result = useWireRefine()
   const svgRef = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
 
@@ -38,37 +62,87 @@ export function WirePhotoView() {
   if (!wire) return null
   if (!size) return <div className="flex h-full items-center justify-center bg-[#eee] p-6 text-center">写真を読み込んでいます（表示されない場合は JPEG で選び直してください）</div>
 
+  const vt = viewTransform(wire, size.w, size.h)
   const onClick = (e: MouseEvent<SVGSVGElement>) => {
-    const svg = svgRef.current
-    const m = svg?.getScreenCTM()
-    if (!svg || !m) return
+    const m = svgRef.current?.getScreenCTM()
+    if (!m) return
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse())
-    addWirePoint([p.x, p.y])
+    addWirePoint(vt.from([p.x, p.y]))
   }
 
   const r = Math.max(size.w, size.h) / 200
-  const line = (pts: readonly (readonly [number, number])[]) => pts.map((p) => p.join(',')).join(' ')
+  const line = (pts: readonly Pt2[]) => pts.map((p) => vt.to(p).join(',')).join(' ')
+  const fit = result?.refine.fit
+  const outer = result?.outer ?? []
+  const v = fit ? fit.vertices.map(vt.to) : []
+  const n = v.length
+
+  // 区間ごとに、両端の外径を幅にした台形（写真上の px）
+  const pieces = fit
+    ? v.slice(1).map((b, j) => {
+        const a = v[j]
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+        const nx = -(b[1] - a[1]) / len
+        const ny = (b[0] - a[0]) / len
+        const h0 = outer[j] / fit.mmPerPx / 2
+        const h1 = outer[j + 1] / fit.mmPerPx / 2
+        return [
+          [a[0] + nx * h0, a[1] + ny * h0],
+          [b[0] + nx * h1, b[1] + ny * h1],
+          [b[0] - nx * h1, b[1] - ny * h1],
+          [a[0] - nx * h0, a[1] - ny * h0],
+        ]
+          .map((p) => p.join(','))
+          .join(' ')
+      })
+    : []
+
+  // 端のラベルは、チャンバーの外側（端から先へ延ばした位置）に置く
+  const endLabel = (at: Pt2, toward: Pt2, dia: number, text: string, color: string) => {
+    const dx = at[0] - toward[0]
+    const dy = at[1] - toward[1]
+    const l = Math.hypot(dx, dy) || 1
+    const off = (fit ? dia / fit.mmPerPx / 2 : 0) + r * 5
+    return (
+      <text
+        x={at[0] + (dx / l) * off}
+        y={at[1] + (dy / l) * off}
+        fontSize={r * 4}
+        fontWeight="bold"
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fill={color}
+        stroke="#fff"
+        strokeWidth={r * 0.8}
+        paintOrder="stroke"
+      >
+        {text}
+      </text>
+    )
+  }
+
   return (
     <div className="h-full bg-[#222]">
-      <svg ref={svgRef} viewBox={`0 0 ${size.w} ${size.h}`} className="h-full w-full cursor-crosshair touch-manipulation" onClick={onClick}>
-        <image href={wire.url} width={size.w} height={size.h} />
-        <polyline points={line(wire.points)} fill="none" stroke="#2b7fff" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
-        {wire.points.map((p, i) => (
-          <circle key={i} cx={p[0]} cy={p[1]} r={r * 0.6} fill={i === 0 ? '#16a34a' : '#2b7fff'} />
+      <svg ref={svgRef} viewBox={`0 0 ${vt.vw} ${vt.vh}`} className="h-full w-full cursor-crosshair touch-manipulation" onClick={onClick}>
+        <g transform={vt.matrix}>
+          <image href={wire.url} width={size.w} height={size.h} />
+        </g>
+        {pieces.map((pts, j) => (
+          <polygon key={j} points={pts} fill="rgba(239,68,68,0.28)" stroke="#ef4444" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         ))}
-        {fit && (
-          <>
-            <polyline points={line(fit.vertices)} fill="none" stroke="#ef4444" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-            {fit.vertices.map((v, i) => (
-              <g key={i}>
-                <circle cx={v[0]} cy={v[1]} r={r * 0.8} fill="none" stroke="#ef4444" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-                <text x={v[0] + r} y={v[1] - r} fontSize={r * 3} fill="#ef4444" stroke="#fff" strokeWidth={r * 0.4} paintOrder="stroke">
-                  {i + 1}
-                </text>
-              </g>
-            ))}
-          </>
-        )}
+        <polyline points={line(wire.points)} fill="none" stroke="#2b7fff" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+        {wire.points.map((p, i) => {
+          const q = vt.to(p)
+          return <circle key={i} cx={q[0]} cy={q[1]} r={r * 0.6} fill={i === 0 ? '#16a34a' : '#2b7fff'} />
+        })}
+        {fit &&
+          v.map((q, i) => (
+            <text key={i} x={q[0] + r} y={q[1] - r} fontSize={r * 2.5} fill="#ef4444" stroke="#fff" strokeWidth={r * 0.4} paintOrder="stroke">
+              {i + 1}
+            </text>
+          ))}
+        {n >= 2 && endLabel(v[0], v[1], outer[0], '入口', '#16a34a')}
+        {n >= 2 && endLabel(v[n - 1], v[n - 2], outer[n - 1], '出口', '#ea580c')}
       </svg>
     </div>
   )
@@ -78,7 +152,7 @@ export function WirePhotoView() {
 export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 'photo' | '3d') => void }) {
   const design = useDesignStore((s) => s.design)
   const wire = useDesignStore((s) => s.wire)
-  const { openWire, undoWirePoint, clearWirePoints, setWireFlip, closeWire, applyWire } = useDesignStore.getState()
+  const { openWire, undoWirePoint, clearWirePoints, reverseWirePoints, rotateWire, toggleWireFlip, closeWire, applyWire } = useDesignStore.getState()
   const draft = useDesignStore((s) => s.draft)
   const { profile } = useDerived()
   const result = useWireRefine()
@@ -112,17 +186,18 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
 
   const fit = result?.refine.fit
   const next = result?.next ?? design
-  const problem = fit ? foldsProblem(next, wireFolds(next, fit.foldDeg, wire.flip)) : null
+  const mirrored = wireMirrored(wire)
+  const problem = fit ? foldsProblem(next, wireFolds(next, fit.foldDeg, mirrored)) : null
   const sOf = (i: number) => result?.refine.stationS[i] ?? NaN
   const oldIds = new Set(design.points.map((p) => p.id))
   const added = next.points.length - design.points.length
-  const rows = fit ? foldablePoints(next).map((i) => ({ i, deg: wire.flip ? -fit.foldDeg[i] : fit.foldDeg[i], isNew: !oldIds.has(next.points[i].id) })) : []
+  const rows = fit ? foldablePoints(next).map((i) => ({ i, deg: mirrored ? -fit.foldDeg[i] : fit.foldDeg[i], isNew: !oldIds.has(next.points[i].id) })) : []
   const stuck = result ? result.refine.stuck.map((j) => ({ j, d: fit!.segDeviation[j] })) : []
 
   return (
     <fieldset className="group">
       <legend>針金の写真から読み取る</legend>
-      <p>入口側の端から順に、針金の上をタップしてください（青線）。赤い線が、測定点で折ったチャンバーの中心軸です。曲がりが強いところは点を細かく打つと正確になります。</p>
+      <p>入口側の端から順に、針金の上をタップしてください（青線）。赤い帯が、入力した寸法どおりの太さのチャンバーです。曲がりが強いところは点を細かく打つと正確になります。</p>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button className={`btn ${view === 'photo' ? 'on' : ''}`} onClick={() => onView('photo')}>
           写真
@@ -138,9 +213,21 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
           やり直す
         </button>
       </div>
-      <label className="mt-2 flex items-center gap-1">
-        <input type="checkbox" checked={wire.flip} onChange={(e) => setWireFlip(e.target.checked)} /> 写真の上下を逆にして読む（写真の上がバイクの下側のとき）
-      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button className="btn" disabled={wire.points.length < 2} onClick={reverseWirePoints}>
+          入口と出口を入れ替える
+        </button>
+        <button className="btn" onClick={rotateWire}>
+          90° 回す
+        </button>
+        <button className={`btn ${wire.flipV ? 'on' : ''}`} onClick={() => toggleWireFlip('v')}>
+          上下反転
+        </button>
+        <button className={`btn ${wire.flipH ? 'on' : ''}`} onClick={() => toggleWireFlip('h')}>
+          左右反転
+        </button>
+      </div>
+      <p className="mt-1 text-sm">写真をバイクを横から見た向きにそろえてください。反転すると曲がる向き（上・下）が逆になります。回すだけなら曲げは変わりません。</p>
 
       {fit && (
         <>

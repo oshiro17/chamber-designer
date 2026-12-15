@@ -4,7 +4,7 @@ import { foldParams } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import { defaultDesign, newId, parseDesign } from './design'
-import { axisOf, designWithStations, useDesignStore } from './designStore'
+import { axisOf, designWithStations, useDesignStore, wireFolds, wireMirrored } from './designStore'
 
 const S = () => useDesignStore.getState()
 const profile = () => {
@@ -228,3 +228,20 @@ describe('designWithStations', () => {
     expect(vol(next)).toBeCloseTo(vol(d), 6)
   })
 })
+
+describe('写真の反転', () => {
+  it('片方だけ反転すると曲がる向きが逆になり、両方なら（180° 回転と同じ）変わらない', () => {
+    expect(wireMirrored({ flipH: false, flipV: false })).toBe(false)
+    expect(wireMirrored({ flipH: true, flipV: false })).toBe(true)
+    expect(wireMirrored({ flipH: false, flipV: true })).toBe(true)
+    expect(wireMirrored({ flipH: true, flipV: true })).toBe(false)
+    const d = { ...defaultDesign(), points: [
+      { id: 'a', distance: 0, diameter: 40 },
+      { id: 'b', distance: 100, diameter: 40 },
+      { id: 'c', distance: 100, diameter: 40 },
+    ] }
+    expect(foldParams(wireFolds(d, [0, 30, 0], false)[0]).phiDeg).toBeCloseTo(0, 9)
+    expect(foldParams(wireFolds(d, [0, 30, 0], true)[0]).phiDeg).toBeCloseTo(180, 9)
+  })
+})
+

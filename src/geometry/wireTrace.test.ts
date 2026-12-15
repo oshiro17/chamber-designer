@@ -119,3 +119,16 @@ describe('refineForWire', () => {
     expect(r.stationS).toEqual([0, 400])
   })
 })
+
+describe('入口と出口の入れ替え', () => {
+  it('なぞった順を逆にすると、同じ形でも曲がる向きの符号が逆になる', () => {
+    const trace: Pt2[] = [
+      [0, 100],
+      [100, 100],
+      [100, 0],
+    ]
+    expect(fitWire(trace, [0, 100, 200])!.foldDeg[1]).toBeCloseTo(90, 9)
+    expect(fitWire([...trace].reverse(), [0, 100, 200])!.foldDeg[1]).toBeCloseTo(-90, 9)
+  })
+})
+
