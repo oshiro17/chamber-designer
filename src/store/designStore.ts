@@ -28,6 +28,8 @@ export interface WireTrace {
   /** 写真の表示の左右反転・上下反転（回転より先にかける） */
   flipH: boolean
   flipV: boolean
+  /** なぞった点を目印に、写真の針金に吸い付けた線を使う */
+  snap: boolean
 }
 
 /** 反転が片方だけなら写真は裏返しで、曲がる向きの上下が逆になる。回転では変わらない */
@@ -72,6 +74,7 @@ interface State {
   reverseWirePoints: () => void
   rotateWire: () => void
   toggleWireFlip: (axis: 'h' | 'v') => void
+  setWireSnap: (snap: boolean) => void
   closeWire: () => void
   applyWire: (stationS: number[], foldDeg: number[]) => void
 
@@ -275,7 +278,7 @@ export const useDesignStore = create<State>((set, get) => {
     openWire: (url) => {
       const old = get().wire
       if (old) URL.revokeObjectURL(old.url)
-      set({ wire: { url, points: [], rot: 0, flipH: false, flipV: false }, draft: null, message: '入口側の端から順に、針金の上をタップしてください' })
+      set({ wire: { url, points: [], rot: 0, flipH: false, flipV: false, snap: true }, draft: null, message: '入口側の端から順に、針金に沿って大まかにタップしてください' })
     },
     addWirePoint: (p) => {
       const w = get().wire
@@ -296,6 +299,10 @@ export const useDesignStore = create<State>((set, get) => {
     rotateWire: () => {
       const w = get().wire
       if (w) set({ wire: { ...w, rot: ((w.rot + 90) % 360) as WireTrace['rot'] } })
+    },
+    setWireSnap: (snap) => {
+      const w = get().wire
+      if (w) set({ wire: { ...w, snap } })
     },
     toggleWireFlip: (axis) => {
       const w = get().wire

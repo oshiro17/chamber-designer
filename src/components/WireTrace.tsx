@@ -1,26 +1,112 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { MAX_FOLD_DEG } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
+import { darkness, snapTrace, type Gray } from '../geometry/wireSnap'
 import { refineForWire, type Pt2, type WireRefine } from '../geometry/wireTrace'
 import type { Design } from '../store/design'
 import { designWithStations, foldablePoints, foldsProblem, useDesignStore, wireFolds, wireMirrored, type WireTrace } from '../store/designStore'
 import { useDerived } from '../store/derived'
 
 const MIN_PIECE = 25
+/** 針金を探すときの写真の長辺 [px] */
+const SNAP_SIZE = 1600
+
+interface DarkMap {
+  dark: Gray
+  /** 写真の 1px が dark の何 px か */
+  scale: number
+}
+
+const darkCache = new Map<string, Promise<DarkMap | null>>()
+
+/** 写真を縮めて、周りより暗い度合いの画像を作る。写真ごとに 1 回だけ計算する */
+function loadDark(url: string): Promise<DarkMap | null> {
+  let p = darkCache.get(url)
+  if (!p) {
+    p = new Promise((resolve) => {
+      const img = new Image()
+      img.onload = () => {
+        const scale = Math.min(1, SNAP_SIZE / Math.max(img.naturalWidth, img.naturalHeight))
+        const w = Math.max(2, Math.round(img.naturalWidth * scale))
+        const h = Math.max(2, Math.round(img.naturalHeight * scale))
+        const cv = document.createElement('canvas')
+        cv.width = w
+        cv.height = h
+        const ctx = cv.getContext('2d')
+        if (!ctx) return resolve(null)
+        ctx.drawImage(img, 0, 0, w, h)
+        const px = ctx.getImageData(0, 0, w, h).data
+        const data = new Float32Array(w * h)
+        for (let i = 0; i < w * h; i++) data[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]
+        resolve({ dark: darkness({ w, h, data }), scale: w / img.naturalWidth })
+      }
+      img.onerror = () => resolve(null)
+      img.src = url
+    })
+    darkCache.set(url, p)
+  }
+  return p
+}
+
+function useDark(url: string | undefined): DarkMap | null {
+  const [map, setMap] = useState<{ url: string; m: DarkMap | null } | null>(null)
+  useEffect(() => {
+    if (!url) return
+    let alive = true
+    loadDark(url).then((m) => alive && setMap({ url, m }))
+    return () => {
+      alive = false
+    }
+  }, [url])
+  return map && map.url === url ? map.m : null
+}
+
+interface WireResult {
+  refine: WireRefine
+  next: Design
+  outer: number[]
+  /** チャンバーの計算に使った線（写真の座標）。補正しないときはなぞった点そのもの */
+  trace: Pt2[]
+  /** 線がかすれて見つけにくかった位置（写真の座標） */
+  weak: Pt2[]
+  /** 補正を使うが、写真の解析がまだ終わっていない */
+  pending: boolean
+}
 
 /** 写真から読み取り、ずれの大きい区間に測定点を足した結果。next は点を足したあとの設計、outer は各測定点の外径 [mm] */
-function useWireRefine(): { refine: WireRefine; next: Design; outer: number[] } | null {
+function useWireRefine(): WireResult | null {
   const points = useDesignStore((s) => s.wire?.points)
+  const snap = useDesignStore((s) => s.wire?.snap ?? false)
+  const url = useDesignStore((s) => s.wire?.url)
   const design = useDesignStore((s) => s.design)
   const { profile } = useDerived()
+  const dm = useDark(snap ? url : undefined)
+  const snapped = useMemo(() => {
+    if (!snap || !dm || !points || points.length < 2) return null
+    const r = snapTrace(
+      dm.dark,
+      points.map(([x, y]) => [x * dm.scale, y * dm.scale] as Pt2),
+    )
+    if (!r) return null
+    const back = (p: Pt2): Pt2 => [p[0] / dm.scale, p[1] / dm.scale]
+    return { trace: r.points.map(back), weak: r.weak.map((i) => back(r.points[i])) }
+  }, [snap, dm, points])
   return useMemo(() => {
     if (!points || !profile || points.length < 2) return null
-    const refine = refineForWire(points, profile.stations.map((st) => st.s), 3, MIN_PIECE)
+    const trace = snapped?.trace ?? points
+    const refine = refineForWire(trace, profile.stations.map((st) => st.s), 3, MIN_PIECE)
     if (!refine) return null
     const next = designWithStations(design, refine.stationS)
     const pr = computeProfile(next.points, { diameterKind: next.diameterKind, thickness: next.thickness })
-    return { refine, next, outer: pr.ok ? pr.profile.stations.map((st) => st.outer) : [] }
-  }, [points, profile, design])
+    return {
+      refine,
+      next,
+      outer: pr.ok ? pr.profile.stations.map((st) => st.outer) : [],
+      trace,
+      weak: snapped?.weak ?? [],
+      pending: snap && !snapped,
+    }
+  }, [points, profile, design, snapped, snap])
 }
 
 /** 写真の座標 → 表示の座標。反転してから時計回りに回す */
@@ -130,7 +216,14 @@ export function WirePhotoView() {
         {pieces.map((pts, j) => (
           <polygon key={j} points={pts} fill="rgba(239,68,68,0.28)" stroke="#ef4444" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
         ))}
-        <polyline points={line(wire.points)} fill="none" stroke="#2b7fff" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+        <polyline points={line(wire.points)} fill="none" stroke="#2b7fff" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
+        {wire.snap && result && !result.pending && (
+          <polyline points={line(result.trace)} fill="none" stroke="#facc15" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+        )}
+        {result?.weak.map((p, i) => {
+          const q = vt.to(p)
+          return <circle key={`w${i}`} cx={q[0]} cy={q[1]} r={r * 0.5} fill="#f97316" />
+        })}
         {wire.points.map((p, i) => {
           const q = vt.to(p)
           return <circle key={i} cx={q[0]} cy={q[1]} r={r * 0.6} fill={i === 0 ? '#16a34a' : '#2b7fff'} />
@@ -152,7 +245,7 @@ export function WirePhotoView() {
 export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 'photo' | '3d') => void }) {
   const design = useDesignStore((s) => s.design)
   const wire = useDesignStore((s) => s.wire)
-  const { openWire, undoWirePoint, clearWirePoints, reverseWirePoints, rotateWire, toggleWireFlip, closeWire, applyWire } = useDesignStore.getState()
+  const { openWire, undoWirePoint, clearWirePoints, reverseWirePoints, rotateWire, toggleWireFlip, setWireSnap, closeWire, applyWire } = useDesignStore.getState()
   const draft = useDesignStore((s) => s.draft)
   const { profile } = useDerived()
   const result = useWireRefine()
@@ -197,7 +290,10 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
   return (
     <fieldset className="group">
       <legend>針金の写真から読み取る</legend>
-      <p>入口側の端から順に、針金の上をタップしてください（青線）。赤い帯が、入力した寸法どおりの太さのチャンバーです。曲がりが強いところは点を細かく打つと正確になります。</p>
+      <p>入口側の端から順に、針金に沿って大まかにタップしてください（青い点線）。曲がり角ごとに 5〜10 点ほどで足ります。タップを目印に写真の針金を探して吸い付けた線が黄色、入力した寸法どおりの太さのチャンバーが赤い帯です。</p>
+      <label className="mt-2 flex items-center gap-1">
+        <input type="checkbox" checked={wire.snap} onChange={(e) => setWireSnap(e.target.checked)} /> 写真の針金に吸い付ける（外すと、タップした点をそのまま使います）
+      </label>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button className={`btn ${view === 'photo' ? 'on' : ''}`} onClick={() => onView('photo')}>
           写真
@@ -263,12 +359,15 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
               △ No.{j + 1}〜No.{j + 2} の間で針金とのずれが最大 {d.toFixed(0)}mm 残っています。これ以上分けると部品が {MIN_PIECE}mm より短くなるため、分けていません。
             </p>
           ))}
+          {result && result.weak.length > 0 && (
+            <p className="warn mt-1">△ 針金が見つけにくい箇所があります（写真のオレンジの点）。その付近を針金の真上に近い位置でタップし直すか、吸い付けを外してください。</p>
+          )}
           {problem && <p className="warn mt-1">× {problem}</p>}
         </>
       )}
 
       <div className="mt-2 flex gap-2">
-        <button className="btn primary" disabled={!fit || !!problem} onClick={() => result && applyWire(result.refine.stationS, result.refine.fit.foldDeg)}>
+        <button className="btn primary" disabled={!fit || !!problem || !!result?.pending} onClick={() => result && applyWire(result.refine.stationS, result.refine.fit.foldDeg)}>
           曲げに反映
         </button>
         <button
