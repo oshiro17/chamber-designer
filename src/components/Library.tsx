@@ -6,16 +6,42 @@ import { copyName, deleteSaved, listSaved, saveNamed, type SavedDesign } from '.
 export function Library() {
   const [open, setOpen] = useState(false)
   const [list, setList] = useState<SavedDesign[]>([])
-  const { say, loadDesign } = useDesignStore.getState()
+  const { say, loadDesign, setSavedId } = useDesignStore.getState()
 
-  /** 名前を聞いて保存する。copyOf を渡すと、その設計をコピーとして保存する */
+  /** いま開いている保存ファイル。一度も保存していなければ undefined */
+  const current = () => {
+    const id = useDesignStore.getState().savedId
+    return id ? listSaved().find((e) => e.id === id) : undefined
+  }
+
+  /** 開いている保存ファイルを今の内容で上書きする。変更がなければ何もしない。上書きしたら true */
+  const overwrite = (entry: SavedDesign): boolean => {
+    const design = useDesignStore.getState().design
+    if (JSON.stringify(design) === JSON.stringify(entry.design)) return false
+    saveNamed(entry.name, design)
+    return true
+  }
+
+  /** 保存したことがあれば上書きし、なければ名前を聞いて保存する。copyOf を渡すと、その設計をコピーとして保存する */
   const save = (copyOf?: SavedDesign) => {
+    const cur = copyOf ? undefined : current()
+    if (cur) {
+      try {
+        overwrite(cur)
+        say(`「${cur.name}」に上書き保存しました`)
+        if (open) setList(listSaved())
+      } catch {
+        say('保存できませんでした（ブラウザの保存容量が足りないか、プライベートブラウズの可能性があります）')
+      }
+      return
+    }
     const suggested = copyOf ? copyName(copyOf.name) : useDesignStore.getState().design.name
     const name = window.prompt(copyOf ? `「${copyOf.name}」のコピーの名前` : '保存する名前（例: RZ421）', suggested)?.trim()
     if (!name) return
     if (listSaved().some((e) => e.name === name) && !window.confirm(`「${name}」は保存済みです。上書きしますか？`)) return
     try {
-      saveNamed(name, copyOf ? copyOf.design : useDesignStore.getState().design)
+      const entry = saveNamed(name, copyOf ? copyOf.design : useDesignStore.getState().design)
+      if (!copyOf) setSavedId(entry.id)
       say(copyOf ? `「${name}」としてコピーしました` : `「${name}」を保存しました`)
       if (open) setList(listSaved())
     } catch {
@@ -54,8 +80,17 @@ export function Library() {
                       <button
                         className="btn !min-h-8 !px-2"
                         onClick={() => {
-                          if (!window.confirm(`「${e.name}」を開きます。いまの画面の内容は置き換わります（保存していない変更は消えます）`)) return
-                          loadDesign(e.design, e.name)
+                          const cur = current()
+                          let saved = false
+                          if (cur) {
+                            try {
+                              saved = overwrite(cur)
+                            } catch {
+                              if (!window.confirm(`「${cur.name}」に保存できませんでした。保存せずに「${e.name}」を開きますか？`)) return
+                            }
+                          } else if (!window.confirm(`「${e.name}」を開きます。いまの画面の内容は置き換わります（保存していない変更は消えます）`)) return
+                          loadDesign(listSaved().find((x) => x.id === e.id)?.design ?? e.design, e.name, e.id)
+                          if (saved && cur) say(`「${cur.name}」を保存して「${e.name}」を開きました`)
                           setOpen(false)
                         }}
                       >
@@ -69,6 +104,7 @@ export function Library() {
                         onClick={() => {
                           if (!window.confirm(`「${e.name}」を削除しますか？`)) return
                           deleteSaved(e.id)
+                          if (useDesignStore.getState().savedId === e.id) setSavedId(null)
                           setList(listSaved())
                         }}
                       >

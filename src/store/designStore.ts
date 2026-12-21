@@ -51,6 +51,8 @@ interface State {
   /** 組み立て演出の開始時刻（performance.now()）。再生していなければ null */
   assembleAt: number | null
   message: string
+  /** いま開いている保存ファイルの id。一度も保存していなければ null */
+  savedId: string | null
 
   addPoint: () => void
   insertAfter: (index: number) => void
@@ -59,7 +61,8 @@ interface State {
   setDiameterKind: (kind: DiameterKind) => void
   setThickness: (t: number) => void
   clearAll: () => void
-  loadDesign: (d: Design, name: string) => void
+  loadDesign: (d: Design, name: string, savedId: string) => void
+  setSavedId: (id: string | null) => void
 
   startBend: () => void
   pickPoint: (index: number) => void
@@ -189,6 +192,7 @@ export const useDesignStore = create<State>((set, get) => {
     viewDir: 'iso',
     assembleAt: null,
     message: '',
+    savedId: null,
 
     addPoint: () => {
       if (locked()) return
@@ -230,8 +234,9 @@ export const useDesignStore = create<State>((set, get) => {
       if (locked()) return
       edit((d) => ({ ...d, thickness }))
     },
-    clearAll: () => set({ design: defaultDesign(), draft: null, message: 'すべてクリアしました' }),
-    loadDesign: (design, name) => set({ design, draft: null, message: `「${name}」を開きました` }),
+    clearAll: () => set({ design: defaultDesign(), draft: null, savedId: null, message: 'すべてクリアしました' }),
+    loadDesign: (design, name, savedId) => set({ design, draft: null, savedId, message: `「${name}」を開きました` }),
+    setSavedId: (savedId) => set({ savedId }),
 
     startBend: () => set({ draft: { step: 'pick', index: null }, message: '折る測定点を選んでください（3D をタップしても選べます）' }),
     pickPoint: (index) => {
