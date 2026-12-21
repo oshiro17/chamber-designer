@@ -57,7 +57,7 @@ function fabricationOf(base: Design, raw: unknown): Design['fabrication'] {
   const f = (raw ?? {}) as Record<string, unknown>
   const pieceSeams: Record<string, number> = {}
   for (const [k, v] of Object.entries((f.pieceSeams ?? {}) as Record<string, unknown>)) if (isNum(v)) pieceSeams[k] = v
-  return { seam: isNum(f.seam) ? f.seam : base.fabrication.seam, pieceSeams, allowance: 0 }
+  return { seam: isNum(f.seam) ? f.seam : base.fabrication.seam, pieceSeams, allowance: 0, ...(isNum(f.gentleDeg) ? { gentleDeg: f.gentleDeg } : {}) }
 }
 
 function labelsOf(raw: unknown, points: MeasurementPoint[]): Pick<Design, 'labels'> {

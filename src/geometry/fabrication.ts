@@ -1,4 +1,4 @@
-import { buildFoldPieces, MIN_FOLD_PIECE, type FoldedAxis } from './fold'
+import { buildFoldPieces, GENTLE_FOLD_DEG, MIN_FOLD_PIECE, type FoldedAxis } from './fold'
 import type { Station } from './profile'
 import type { FabResult } from './segmentation'
 import { jointMismatch, unrollPiece, type UnrolledPiece } from './unroll'
@@ -9,7 +9,11 @@ export interface FabricationSettings {
   /** 部品ごとの溶接線の角度 [deg]。キーは部品番号（0 始まり）。ない部品は seam を使う */
   pieceSeams?: Record<string, number>
   allowance: number
+  /** 継ぎ目 1 か所の折れ角の目安 [deg]。ない設計は GENTLE_FOLD_DEG */
+  gentleDeg?: number
 }
+
+export const gentleOf = (settings: FabricationSettings): number => settings.gentleDeg ?? GENTLE_FOLD_DEG
 
 export const seamOf = (settings: FabricationSettings, index: number): number => settings.pieceSeams?.[index] ?? settings.seam
 

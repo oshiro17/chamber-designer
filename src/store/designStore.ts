@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import { buildFoldedCenterline, foldAngle, foldedAxis, foldFromParams, GENTLE_FOLD_DEG, isFolded, MAX_FOLD_DEG, MIN_FOLD_PIECE, type Fold, type FoldedAxis } from '../geometry/fold'
-import type { FabricationSettings } from '../geometry/fabrication'
+import { buildFoldedCenterline, foldAngle, foldedAxis, foldFromParams, isFolded, MAX_FOLD_DEG, MIN_FOLD_PIECE, type Fold, type FoldedAxis } from '../geometry/fold'
+import { gentleOf, type FabricationSettings } from '../geometry/fabrication'
 import { computeProfile, type DiameterKind, type MeasurementPoint, type Station } from '../geometry/profile'
 import { checkShape } from '../geometry/shapeCheck'
 import type { Pt2 } from '../geometry/wireTrace'
@@ -250,7 +250,7 @@ const SPREAD_STEP = 40
 export const MIN_PIECE_LEN = MIN_FOLD_PIECE
 
 /** 折れ角が maxDeg を超える測定点の番号 */
-export const steepFolds = (d: Design, maxDeg = GENTLE_FOLD_DEG): number[] =>
+export const steepFolds = (d: Design, maxDeg = gentleOf(d.fabrication)): number[] =>
   foldsByIndex(d)
     .map((f, i) => (f && foldAngle(f) > maxDeg * DEG + 1e-9 ? i : -1))
     .filter((i) => i >= 0)
@@ -261,7 +261,7 @@ export const steepFolds = (d: Design, maxDeg = GENTLE_FOLD_DEG): number[] =>
  * 隣の曲げや端との間に入りきらない場合は分けられる数だけ分け、maxDeg を超えたままの測定点を stuck に返す。
  * only に測定点の id を渡すと、その測定点の曲げだけを分ける
  */
-export function spreadFolds(d: Design, maxDeg = GENTLE_FOLD_DEG, minLen = MIN_PIECE_LEN, only?: string): { design: Design; stuck: number[] } {
+export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen = MIN_PIECE_LEN, only?: string): { design: Design; stuck: number[] } {
   const pr = profileOf(d)
   if (!pr.ok) return { design: d, stuck: [] }
   const S = pr.profile.stations.map((st) => st.s)
@@ -463,8 +463,9 @@ export const useDesignStore = create<State>((set, get) => {
         return
       }
       const added: Design = { ...design, folds: [...design.folds.filter((x) => x.pointId !== f.pointId), { ...f, id: newId('f') }] }
-      if (spread && foldAngle(f) > GENTLE_FOLD_DEG * DEG + 1e-9) {
-        const { design: next, stuck } = spreadFolds(added, GENTLE_FOLD_DEG, MIN_PIECE_LEN, f.pointId)
+      const gentle = gentleOf(design.fabrication)
+      if (spread && foldAngle(f) > gentle * DEG + 1e-9) {
+        const { design: next, stuck } = spreadFolds(added, gentle, MIN_PIECE_LEN, f.pointId)
         if (!foldsProblem(next, next.folds)) {
           const n = next.points.length - design.points.length
           set({
@@ -472,7 +473,7 @@ export const useDesignStore = create<State>((set, get) => {
             draft: null,
             message:
               `曲げを追加し、部品を細かく分けました（測定点を ${n} 点追加）` +
-              (stuck.length > 0 ? `。隣の曲げや端との間が狭く、${GENTLE_FOLD_DEG}° を超えたままの箇所があります` : ''),
+              (stuck.length > 0 ? `。隣の曲げや端との間が狭く、${gentle}° を超えたままの箇所があります` : ''),
           })
           return
         }
@@ -515,7 +516,7 @@ export const useDesignStore = create<State>((set, get) => {
         design: next,
         message:
           `${before} か所の曲げを分けました（測定点を ${added} 点追加）` +
-          (stuck.length > 0 ? `。No.${stuck.map((i) => i + 1).join('、')} は部品が ${MIN_PIECE_LEN}mm より短くなるため、${GENTLE_FOLD_DEG}° を超えたままです` : ''),
+          (stuck.length > 0 ? `。No.${stuck.map((i) => i + 1).join('、')} は部品が ${MIN_PIECE_LEN}mm より短くなるため、${gentleOf(design.fabrication)}° を超えたままです` : ''),
       })
     },
 

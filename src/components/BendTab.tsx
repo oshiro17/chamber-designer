@@ -1,4 +1,5 @@
-import { foldParams, GENTLE_FOLD_DEG, MAX_FOLD_DEG, MIN_FOLD_PIECE } from '../geometry/fold'
+import { gentleOf } from '../geometry/fabrication'
+import { foldParams, MAX_FOLD_DEG, MIN_FOLD_PIECE } from '../geometry/fold'
 import { bendProblem, draftFold, foldablePoints, partialRange, pieceLabels, steepFolds, useDesignStore } from '../store/designStore'
 import { useDerived } from '../store/derived'
 import { NumberField } from './NumberField'
@@ -27,6 +28,8 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
   const editable = new Set(candidates)
   const steep = steepFolds(design).filter((i) => !range || editable.has(i))
   const labels = pieceLabels(design)
+  const gentle = gentleOf(design.fabrication)
+  const setFabrication = useDesignStore.getState().setFabrication
   const folds = design.points
     .map((p, i) => ({ i, fold: design.folds.find((x) => x.pointId === p.id) }))
     .filter((x): x is { i: number; fold: NonNullable<typeof x.fold> } => !!x.fold)
@@ -128,9 +131,9 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
               <div className="mt-2 flex gap-2">
                 <button className="btn primary" disabled={!!problem || !(draft.thetaDeg >= 0)} onClick={() =>
                     confirmAmount(
-                      draft.thetaDeg > GENTLE_FOLD_DEG + 1e-6 &&
+                      draft.thetaDeg > gentle + 1e-6 &&
                         window.confirm(
-                          `折れ角 ${draft.thetaDeg.toFixed(1)}° は ${GENTLE_FOLD_DEG}° を超えていて、継ぎ目が急になり溶接しにくくなります。\n\n自動で部品を細かく分けて対応しますか？（同じ向きの ${GENTLE_FOLD_DEG}° 以下の曲げに分けます。部品は最短 ${MIN_FOLD_PIECE}mm）\n\n［キャンセル］を押すと、分けずにこのまま曲げます。`,
+                          `折れ角 ${draft.thetaDeg.toFixed(1)}° は ${gentle}° を超えていて、継ぎ目が急になり溶接しにくくなります。\n\n自動で部品を細かく分けて対応しますか？（同じ向きの ${gentle}° 以下の曲げに分けます。部品は最短 ${MIN_FOLD_PIECE}mm）\n\n［キャンセル］を押すと、分けずにこのまま曲げます。`,
                         ),
                     )
                   }>
@@ -144,6 +147,22 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
           )}
         </fieldset>
       )}
+
+      <fieldset className="group">
+        <legend>継ぎ目 1 か所の折れ角の上限</legend>
+        <div className="flex items-center gap-1">
+          <NumberField
+            value={gentle}
+            min={1}
+            disabled={!!draft}
+            label="継ぎ目 1 か所の折れ角の上限"
+            onChange={(v) => v >= 1 && setFabrication({ gentleDeg: Math.min(v, MAX_FOLD_DEG) })}
+          />
+          <span>°</span>
+          <span className="pl-2 text-sm text-[#777]">（1〜{MAX_FOLD_DEG}°）</span>
+        </div>
+        <p className="mt-1 text-sm">これより急な曲げは、部品を細かく分けて数か所で折ります。小さくするほど溶接しやすくなりますが、部品の数が増えます。</p>
+      </fieldset>
 
       <WirePanel view={wireView} onView={onWireView} />
 
@@ -171,7 +190,7 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
                       <td className="text-center">No.{i + 1}</td>
                       <td className="text-right font-mono">{sOf(i).toFixed(0)}</td>
                       <td className="text-right font-mono">{p.phiDeg.toFixed(0)}°</td>
-                      <td className={`text-right font-mono ${p.thetaDeg > GENTLE_FOLD_DEG + 1e-6 ? 'text-red-600' : ''}`}>{p.thetaDeg.toFixed(1)}°</td>
+                      <td className={`text-right font-mono ${p.thetaDeg > gentle + 1e-6 ? 'text-red-600' : ''}`}>{p.thetaDeg.toFixed(1)}°</td>
                       <td>
                         <button className="btn !min-h-7 !px-2" disabled={!!draft || !editable.has(i)} onClick={() => removeBend(fold.id)}>
                           削除
@@ -187,10 +206,10 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
         {steep.length > 0 && (
           <div className="mt-2">
             <p className="warn">
-              △ No.{steep.map((i) => i + 1).join('、')} の折れ角が {GENTLE_FOLD_DEG}° を超えています。継ぎ目の角度が急で、溶接しにくくなります。
+              △ No.{steep.map((i) => i + 1).join('、')} の折れ角が {gentle}° を超えています。継ぎ目の角度が急で、溶接しにくくなります。
             </p>
             <button className="btn primary mt-1" disabled={!!draft} onClick={spreadSteepFolds}>
-              なだらかにする（測定点を足して {GENTLE_FOLD_DEG}° 以下の曲げに分ける）
+              なだらかにする（測定点を足して {gentle}° 以下の曲げに分ける）
             </button>
             <p className="mt-1 text-sm">同じ向きの小さな曲げを数か所に分けるので、その先の向きは変わりません。角が少し丸くなる分だけ、その先の位置がわずかに動きます。</p>
           </div>

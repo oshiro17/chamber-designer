@@ -232,6 +232,17 @@ describe('designWithStations', () => {
 })
 
 describe('急な曲げを分ける', () => {
+  it('上限の初期値は 15° で、35° の曲げは 15° 以下の 3 か所に分ける', () => {
+    bend(4, 0, 35)
+    expect(steepFolds(S().design)).toEqual([4])
+    const { design } = spreadFolds(S().design)
+    expect(steepFolds(design)).toEqual([])
+    expect(design.folds).toHaveLength(3)
+  })
+
+  describe('上限 10°', () => {
+  beforeEach(() => useDesignStore.setState((st) => ({ design: { ...st.design, fabrication: { ...st.design.fabrication, gentleDeg: 10 } } })))
+
   it('10° を超える曲げを、測定点を足して 10° 以下の曲げに分ける。出口の向きは変わらない', () => {
     bend(4, 0, 35)
     const before = S().design
@@ -298,6 +309,7 @@ describe('急な曲げを分ける', () => {
     expect(steepFolds(S().design)).toEqual([])
     expect(S().design.folds.some((f) => Math.abs((foldAngle(f) * 180) / Math.PI - 8) < 1e-9)).toBe(true)
   })
+})
 })
 
 describe('部分編集', () => {

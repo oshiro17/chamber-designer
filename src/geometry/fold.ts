@@ -16,8 +16,8 @@ export interface Fold {
 }
 
 export const MAX_FOLD_DEG = 80
-/** 継ぎ目 1 か所の折れ角の目安 [deg]。これを超える曲げは、板を細かく分けて数か所に分けて折る */
-export const GENTLE_FOLD_DEG = 10
+/** 継ぎ目 1 か所の折れ角の目安 [deg] の初期値。これを超える曲げは、板を細かく分けて数か所に分けて折る */
+export const GENTLE_FOLD_DEG = 15
 /** 曲げを分けるときの部品の最短の長さ [mm]。7mm の鉄板までは切断・溶接できる */
 export const MIN_FOLD_PIECE = 7
 const DEG = Math.PI / 180
