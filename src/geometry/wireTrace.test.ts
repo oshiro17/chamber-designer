@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { foldedAxis, foldFromParams } from './fold'
-import { fitWire, refineForWire, type Pt2 } from './wireTrace'
+import { fitWire, refineForWire, smoothWire, type Pt2 } from './wireTrace'
 
 const stations = (s: number[]) => s.map((v, i) => ({ index: i, s: v, outer: 50, inner: 48, mid: 49 }))
 
@@ -117,6 +117,30 @@ describe('refineForWire', () => {
       [0, 400],
     )!
     expect(r.stationS).toEqual([0, 400])
+  })
+})
+
+describe('smoothWire', () => {
+  // 全長 1000mm を 1px = 1mm で読む、振幅 4mm・間隔 20mm のゴツゴツがある直線
+  const bumpy: Pt2[] = []
+  for (let x = 0; x <= 1000; x += 2) bumpy.push([x, 4 * Math.sin((2 * Math.PI * x) / 20)])
+
+  it('両端は動かさない', () => {
+    const sm = smoothWire(bumpy, 1000, 50)
+    expect(sm[0]).toEqual(bumpy[0])
+    expect(sm[sm.length - 1]).toEqual(bumpy[bumpy.length - 1])
+  })
+
+  it('50mm 幅でならすと、細かいゴツゴツでは測定点を足さない', () => {
+    expect(refineForWire(bumpy, [0, 500, 1000], 3, 25, 0)!.stationS.length).toBeGreaterThan(3)
+    const r = refineForWire(bumpy, [0, 500, 1000], 3, 25, 50)!
+    expect(r.stationS).toEqual([0, 500, 1000])
+    expect(r.stuck).toEqual([])
+  })
+
+  it('大きな曲がりはならしても残る', () => {
+    const total = (smoothMm: number) => refineForWire(arc(300, 180), [0, 300, 600], 3, 25, smoothMm)!.fit.foldDeg.reduce((a, b) => a + b, 0)
+    expect(Math.abs(total(50) - total(0))).toBeLessThan(5)
   })
 })
 

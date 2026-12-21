@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useDesignStore } from '../store/designStore'
-import { deleteSaved, listSaved, saveNamed, type SavedDesign } from '../store/library'
+import { copyName, deleteSaved, listSaved, saveNamed, type SavedDesign } from '../store/library'
 
 /** ヘッダー右の［保存］［開く］。開くと保存した設計の一覧を出す */
 export function Library() {
@@ -8,13 +8,15 @@ export function Library() {
   const [list, setList] = useState<SavedDesign[]>([])
   const { say, loadDesign } = useDesignStore.getState()
 
-  const save = () => {
-    const name = window.prompt('保存する名前（例: RZ421）', useDesignStore.getState().design.name)?.trim()
+  /** 名前を聞いて保存する。copyOf を渡すと、その設計をコピーとして保存する */
+  const save = (copyOf?: SavedDesign) => {
+    const suggested = copyOf ? copyName(copyOf.name) : useDesignStore.getState().design.name
+    const name = window.prompt(copyOf ? `「${copyOf.name}」のコピーの名前` : '保存する名前（例: RZ421）', suggested)?.trim()
     if (!name) return
     if (listSaved().some((e) => e.name === name) && !window.confirm(`「${name}」は保存済みです。上書きしますか？`)) return
     try {
-      saveNamed(name, useDesignStore.getState().design)
-      say(`「${name}」を保存しました`)
+      saveNamed(name, copyOf ? copyOf.design : useDesignStore.getState().design)
+      say(copyOf ? `「${name}」としてコピーしました` : `「${name}」を保存しました`)
       if (open) setList(listSaved())
     } catch {
       say('保存できませんでした（ブラウザの保存容量が足りないか、プライベートブラウズの可能性があります）')
@@ -23,7 +25,7 @@ export function Library() {
 
   return (
     <div className="relative flex gap-1">
-      <button className="btn !min-h-8" onClick={save}>
+      <button className="btn !min-h-8" onClick={() => save()}>
         保存
       </button>
       <button
@@ -58,6 +60,9 @@ export function Library() {
                         }}
                       >
                         開く
+                      </button>
+                      <button className="btn !min-h-8 !px-2" onClick={() => save(e)}>
+                        コピー
                       </button>
                       <button
                         className="btn !min-h-8 !px-2"

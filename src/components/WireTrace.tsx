@@ -8,6 +8,8 @@ import { designWithStations, foldablePoints, foldsProblem, useDesignStore, wireF
 import { useDerived } from '../store/derived'
 
 const MIN_PIECE = 25
+/** 針金の細かい凹凸をならす幅 [mm] */
+const SMOOTH_MM = 50
 /** 針金を探すときの写真の長辺 [px] */
 const SNAP_SIZE = 1600
 
@@ -66,8 +68,6 @@ interface WireResult {
   refine: WireRefine
   next: Design
   outer: number[]
-  /** チャンバーの計算に使った線（写真の座標）。補正しないときはなぞった点そのもの */
-  trace: Pt2[]
   /** 線がかすれて見つけにくかった位置（写真の座標） */
   weak: Pt2[]
   /** 補正を使うが、写真の解析がまだ終わっていない */
@@ -97,7 +97,7 @@ function useWireRefine(): WireResult | null {
   return useMemo(() => {
     const trace = mode === 'auto' ? autoTrace : (snapped?.trace ?? points)
     if (!trace || !profile || trace.length < 2) return null
-    const refine = refineForWire(trace, profile.stations.map((st) => st.s), 3, MIN_PIECE)
+    const refine = refineForWire(trace, profile.stations.map((st) => st.s), 3, MIN_PIECE, SMOOTH_MM)
     if (!refine) return null
     const next = designWithStations(design, refine.stationS)
     const pr = computeProfile(next.points, { diameterKind: next.diameterKind, thickness: next.thickness })
@@ -105,7 +105,6 @@ function useWireRefine(): WireResult | null {
       refine,
       next,
       outer: pr.ok ? pr.profile.stations.map((st) => st.outer) : [],
-      trace,
       weak: mode === 'tap' ? (snapped?.weak ?? []) : [],
       pending: mode === 'tap' && snap && !snapped,
     }
@@ -222,8 +221,8 @@ export function WirePhotoView() {
         {wire.mode === 'tap' && (
           <polyline points={line(wire.points)} fill="none" stroke="#2b7fff" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
         )}
-        {(wire.mode === 'auto' || wire.snap) && result && !result.pending && (
-          <polyline points={line(result.trace)} fill="none" stroke="#facc15" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+        {result && !result.pending && (
+          <polyline points={line(result.refine.trace)} fill="none" stroke="#facc15" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
         )}
         {result?.weak.map((p, i) => {
           const q = vt.to(p)
@@ -332,7 +331,7 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
         <>
           <p>入口側の端から順に、針金に沿って大まかにタップしてください（青い点線）。曲がり角ごとに 5〜10 点ほどで足ります。タップを目印に写真の針金を探して吸い付けた線が黄色、入力した寸法どおりの太さのチャンバーが赤い帯です。</p>
           <label className="mt-2 flex items-center gap-1">
-            <input type="checkbox" checked={wire.snap} onChange={(e) => setWireSnap(e.target.checked)} /> 写真の針金に吸い付ける（外すと、タップした点をそのまま使います）
+            <input type="checkbox" checked={wire.snap} onChange={(e) => setWireSnap(e.target.checked)} /> 写真の針金に吸い付ける（外すと、タップした点を結んだ線を使います）
           </label>
         </>
       )}

@@ -125,16 +125,63 @@ export function fitWire(trace: readonly Pt2[], stationS: readonly number[]): Wir
   return { mmPerPx, vertices, foldDeg, segDeviation }
 }
 
+/** 線を step [px] ごとの等間隔の点に置き直す。両端は残す */
+function resampleEven(pts: readonly Pt2[], step: number): Pt2[] {
+  const out: Pt2[] = [pts[0]]
+  let carry = 0
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const [ax, ay] = pts[k]
+    const [bx, by] = pts[k + 1]
+    const len = Math.hypot(bx - ax, by - ay)
+    let t = step - carry
+    while (t <= len) {
+      out.push([ax + ((bx - ax) * t) / len, ay + ((by - ay) * t) / len])
+      t += step
+    }
+    carry = len - (t - step)
+  }
+  const last = pts[pts.length - 1]
+  const tail = out[out.length - 1]
+  if (Math.hypot(last[0] - tail[0], last[1] - tail[1]) > step * 0.3) out.push(last)
+  else out[out.length - 1] = last
+  return out
+}
+
+/** 針金の線を道のりに沿って幅 windowMm [mm] の移動平均でならす。端に近いほど幅を縮め、両端は動かさない */
+export function smoothWire(trace: readonly Pt2[], totalMm: number, windowMm: number): Pt2[] {
+  const wireLen = polylineLength(trace)
+  if (trace.length < 2 || !(wireLen > 0) || !(totalMm > 0) || !(windowMm > 0)) return [...trace]
+  const halfPx = (windowMm / 2) * (wireLen / totalMm)
+  const pts = resampleEven(trace, halfPx / 10)
+  const m = pts.length
+  const k = 10
+  const cx = [0]
+  const cy = [0]
+  for (const [x, y] of pts) {
+    cx.push(cx[cx.length - 1] + x)
+    cy.push(cy[cy.length - 1] + y)
+  }
+  return pts.map((p, i) => {
+    const w = Math.min(k, i, m - 1 - i)
+    if (w === 0) return p
+    const c = 2 * w + 1
+    return [(cx[i + w + 1] - cx[i - w]) / c, (cy[i + w + 1] - cy[i - w]) / c] as Pt2
+  })
+}
+
 export interface WireRefine {
   /** 点を足したあとの測定点の位置 s [mm] */
   stationS: number[]
   fit: WireFit
+  /** 計算に使った、ならしたあとの線（写真の座標） */
+  trace: Pt2[]
   /** ずれが残っているが、部品が短くなりすぎるため分けなかった区間の番号 */
   stuck: number[]
 }
 
-/** ずれが tol [mm] を超える区間を二等分して測定点を足し、読み取り直すことを繰り返す。部品は minLen [mm] より短くしない */
-export function refineForWire(trace: readonly Pt2[], stationS: readonly number[], tol = 3, minLen = 25, maxRounds = 12): WireRefine | null {
+/** 針金の線を smoothMm [mm] 幅でならしてから、ずれが tol [mm] を超える区間を二等分して測定点を足し、読み取り直すことを繰り返す。部品は minLen [mm] より短くしない */
+export function refineForWire(raw: readonly Pt2[], stationS: readonly number[], tol = 3, minLen = 25, smoothMm = 0, maxRounds = 12): WireRefine | null {
+  const trace = smoothMm > 0 ? smoothWire(raw, stationS[stationS.length - 1] - stationS[0], smoothMm) : [...raw]
   let s = [...stationS]
   let fit = fitWire(trace, s)
   if (!fit) return null
@@ -152,5 +199,5 @@ export function refineForWire(trace: readonly Pt2[], stationS: readonly number[]
     fit = nf
   }
   const stuck = fit.segDeviation.map((d, j) => (d > tol ? j : -1)).filter((j) => j >= 0)
-  return { stationS: s, fit, stuck }
+  return { stationS: s, fit, trace, stuck }
 }

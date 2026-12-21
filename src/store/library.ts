@@ -41,3 +41,12 @@ export function saveNamed(name: string, design: Design, storage: Storage = local
 export function deleteSaved(id: string, storage: Storage = localStorage): void {
   storage.setItem(KEY, JSON.stringify(listSaved(storage).filter((e) => e.id !== id)))
 }
+
+/** 「名前 のコピー」のうち、まだ使っていない名前を返す */
+export function copyName(name: string, storage: Storage = localStorage): string {
+  const used = new Set(listSaved(storage).map((e) => e.name))
+  const base = `${name} のコピー`
+  let candidate = base
+  for (let k = 2; used.has(candidate); k++) candidate = `${base} ${k}`
+  return candidate
+}

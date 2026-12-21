@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import { defaultDesign, newId } from './design'
-import { deleteSaved, listSaved, saveNamed } from './library'
+import { copyName, deleteSaved, listSaved, saveNamed } from './library'
 
 function memoryStorage() {
   const m = new Map<string, string>()
@@ -41,5 +41,15 @@ describe('名前を付けて保存', () => {
     const st = memoryStorage()
     st.setItem('chamber-designer:library:v1', '{broken')
     expect(listSaved(st)).toEqual([])
+  })
+})
+
+describe('コピー', () => {
+  it('「名前 のコピー」が使われていれば番号を付ける', () => {
+    const st = memoryStorage()
+    saveNamed('KX125', defaultDesign(), st)
+    expect(copyName('KX125', st)).toBe('KX125 のコピー')
+    saveNamed('KX125 のコピー', defaultDesign(), st, new Date('2026-12-21T10:00:00Z'))
+    expect(copyName('KX125', st)).toBe('KX125 のコピー 2')
   })
 })
