@@ -80,6 +80,8 @@ interface State {
   spreadSteepFolds: () => void
   /** 部分編集を終える。部品番号はそのまま残す */
   endPartial: () => void
+  /** 継ぎ目 1 か所の折れ角の上限を変え、自動で分けた曲げを分け直す */
+  setGentle: (deg: number) => void
 
   openWire: (url: string) => void
   addWirePoint: (p: Pt2) => void
@@ -259,9 +261,10 @@ export const steepFolds = (d: Design, maxDeg = gentleOf(d.fabrication)): number[
  * 折れ角が maxDeg を超える曲げを、前後に測定点を足して k か所（奇数）に等しく分けて折る。
  * 同じ向きの小さな折れを重ねるので、その先の向きは変わらない。角が少し丸くなる分だけ、その先の位置がわずかに動く。
  * 隣の曲げや端との間に入りきらない場合は分けられる数だけ分け、maxDeg を超えたままの測定点を stuck に返す。
- * only に測定点の id を渡すと、その測定点の曲げだけを分ける
+ * only に測定点の id を渡すと、その測定点の曲げだけを分ける。分けた折れにはもとの曲げの印を付け、足した測定点には auto を付ける
  */
-export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen = MIN_PIECE_LEN, only?: string): { design: Design; stuck: number[] } {
+export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen = MIN_PIECE_LEN, only?: string | Set<string>): { design: Design; stuck: number[] } {
+  const onlySet = typeof only === 'string' ? new Set([only]) : only
   const pr = profileOf(d)
   if (!pr.ok) return { design: d, stuck: [] }
   const S = pr.profile.stations.map((st) => st.s)
@@ -271,15 +274,18 @@ export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen 
   // 部分編集中は範囲の内側の曲げだけを分け、範囲の境目から minLen より内側に収める
   const range = partialRange(d)
   const editable = new Set(foldablePoints(d))
-  const targets: { s: number; a: number; b: number; from: number }[] = []
+  type Target = { s: number; a: number; b: number; from: number; group?: string; groupPoint?: string }
+  const targets: Target[] = []
   const stuck: number[] = []
   folded.forEach((i, n) => {
     const f = byIdx[i]!
     const th = foldAngle(f) / DEG
-    if (th <= maxDeg + 1e-9 || !editable.has(i) || (only && d.points[i].id !== only)) {
-      targets.push({ s: S[i], a: f.a, b: f.b, from: i })
+    if (th <= maxDeg + 1e-9 || !editable.has(i) || (onlySet && !onlySet.has(d.points[i].id))) {
+      targets.push({ s: S[i], a: f.a, b: f.b, from: i, group: f.group, groupPoint: f.groupPoint })
       return
     }
+    const group = f.group ?? f.id
+    const groupPoint = f.groupPoint ?? d.points[i].id
     // 隣の曲げとは間を半分ずつ使い、入口・出口からは minLen 離す
     let left = n > 0 ? (S[i] - S[folded[n - 1]]) / 2 : S[i] - minLen
     let right = n < folded.length - 1 ? (S[folded[n + 1]] - S[i]) / 2 : L - minLen - S[i]
@@ -298,7 +304,7 @@ export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen 
       h = minLen
     }
     if (th / k > maxDeg + 1e-9) stuck.push(i)
-    for (let q = -m; q <= m; q++) targets.push({ s: S[i] + q * h, a: f.a / k, b: f.b / k, from: i })
+    for (let q = -m; q <= m; q++) targets.push({ s: S[i] + q * h, a: f.a / k, b: f.b / k, from: i, group, groupPoint })
   })
   // 折る位置から minLen 未満に曲げのない測定点があれば、新しく足さずにその点で折る（部品を minLen より短くしない）
   const foldedSet = new Set(folded)
@@ -311,22 +317,65 @@ export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen 
     if (near >= 0) t.s = S[near]
   }
   // 同じ測定点に寄った折れはまとめる（同じ向きの折れの和なので、その先の向きは変わらない）
-  const merged = new Map<number, { s: number; a: number; b: number }>()
+  const merged = new Map<number, Target>()
   for (const t of targets) {
     const key = Math.round(t.s * 1e6)
     const m = merged.get(key)
     if (m) {
       m.a += t.a
       m.b += t.b
-    } else merged.set(key, { s: t.s, a: t.a, b: t.b })
+    } else merged.set(key, { ...t })
   }
   const all = [...S, ...targets.map((t) => t.s)].sort((x, y) => x - y)
   const stationS = all.filter((v, j) => j === 0 || v - all[j - 1] > 1e-6)
-  const next = designWithStations(d, stationS)
+  const oldIds = new Set(d.points.map((p) => p.id))
+  const widened = designWithStations(d, stationS)
+  const next = { ...widened, points: widened.points.map((p) => (oldIds.has(p.id) ? p : { ...p, auto: true })) }
   const idOf = (v: number) => next.points[stationS.findIndex((x) => Math.abs(x - v) <= 1e-6)].id
-  const folds: Fold[] = [...merged.values()].map((t) => ({ id: newId('f'), pointId: idOf(t.s), a: t.a, b: t.b }))
+  const folds: Fold[] = [...merged.values()].map((t) => ({
+    id: newId('f'),
+    pointId: idOf(t.s),
+    a: t.a,
+    b: t.b,
+    ...(t.group && t.groupPoint ? { group: t.group, groupPoint: t.groupPoint } : {}),
+  }))
   const stuckIdx = stuck.map((i) => stationS.findIndex((x) => Math.abs(x - S[i]) <= 1e-6))
   return { design: { ...next, folds }, stuck: stuckIdx }
+}
+
+/**
+ * 自動で分けた曲げをもとの 1 か所の曲げにまとめ直し、使わなくなった自動の測定点を消してから、上限 maxDeg で分け直す。
+ * 上限を大きくするほど部品は少なくなる。部分編集中は範囲の内側の曲げだけを扱う
+ */
+export function respread(d: Design, maxDeg: number): Design {
+  const editable = new Set(foldablePoints(d).map((i) => d.points[i].id))
+  const groups = new Map<string, { pointId: string; a: number; b: number }>()
+  const rest: Fold[] = []
+  for (const f of d.folds) {
+    if (f.group && f.groupPoint && editable.has(f.groupPoint) && editable.has(f.pointId)) {
+      const g = groups.get(f.group) ?? { pointId: f.groupPoint, a: 0, b: 0 }
+      g.a += f.a
+      g.b += f.b
+      groups.set(f.group, g)
+    } else rest.push(f)
+  }
+  if (groups.size === 0) return d
+  const folds: Fold[] = [...rest, ...[...groups].map(([group, g]) => ({ id: newId('f'), pointId: g.pointId, a: g.a, b: g.b, group, groupPoint: g.pointId }))]
+  const used = new Set(folds.map((f) => f.pointId))
+  const keepIds = new Set([d.partial?.from, d.partial?.to, d.edited?.from, d.edited?.to])
+  const points: MeasurementPoint[] = []
+  let carry = 0
+  d.points.forEach((p, i) => {
+    const keep = i === 0 || i === d.points.length - 1 || !p.auto || used.has(p.id) || keepIds.has(p.id)
+    if (!keep) {
+      carry += p.distance
+      return
+    }
+    points.push(i === 0 ? p : { ...p, distance: p.distance + carry })
+    carry = 0
+  })
+  const merged = carryPieceData(d, { ...d, points, folds })
+  return spreadFolds(merged, maxDeg, MIN_PIECE_LEN, new Set([...groups.values()].map((g) => g.pointId))).design
 }
 
 /** 針金から読んだ折れ角 [deg]（写真で反時計回りが正）を、測定点ごとの折れにする */
@@ -495,6 +544,23 @@ export const useDesignStore = create<State>((set, get) => {
         const editable = new Set(foldablePoints(d).map((i) => d.points[i].id))
         return { ...d, folds: d.partial ? d.folds.filter((f) => !editable.has(f.pointId)) : [] }
       }),
+    setGentle: (deg) => {
+      const { design } = get()
+      const withDeg: Design = { ...design, fabrication: { ...design.fabrication, gentleDeg: deg } }
+      const next = respread(withDeg, deg)
+      if (next === withDeg) {
+        set({ design: withDeg, message: '' })
+        return
+      }
+      const problem = foldsProblem(next, next.folds)
+      if (problem) {
+        set({ design: withDeg, message: `上限を ${deg}° にしましたが、曲げは分け直せませんでした: ${problem}` })
+        return
+      }
+      const before = design.points.length - 1
+      const after = next.points.length - 1
+      set({ design: next, message: `上限を ${deg}° にして曲げを分け直しました（部品 ${before} → ${after}）` })
+    },
     endPartial: () => {
       const { design } = get()
       if (!design.partial) return

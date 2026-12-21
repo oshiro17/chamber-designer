@@ -4,6 +4,8 @@ export interface MeasurementPoint {
   distance: number
   /** 入力された直径 [mm]。外径か内径かは ProfileSettings.diameterKind による */
   diameter: number
+  /** 曲げを分けるために自動で足した測定点。分け直すときに消してよい */
+  auto?: boolean
 }
 
 export type DiameterKind = 'outer' | 'inner'

@@ -390,6 +390,45 @@ describe('部分編集', () => {
   })
 })
 
+describe('上限の変更で分け直す', () => {
+  const total = () => (S().design.folds.reduce((acc, f) => acc + foldAngle(f), 0) * 180) / Math.PI
+  it('上限を大きくすると部品が減り、小さくすると増え、合計の角度と元の測定点は変わらない', () => {
+    const original = S().design.points.map((p) => p.id)
+    useDesignStore.setState((st) => ({ design: { ...st.design, fabrication: { ...st.design.fabrication, gentleDeg: 10 } } }))
+    S().startBend()
+    S().pickPoint(3)
+    S().confirmPick()
+    S().setPhi(0)
+    S().confirmDir()
+    S().setAmount({ thetaDeg: 45 })
+    S().confirmAmount(true)
+    const at10 = S().design.points.length
+    expect(steepFolds(S().design)).toEqual([])
+    S().setGentle(15)
+    const at15 = S().design.points.length
+    expect(at15).toBeLessThan(at10)
+    expect(steepFolds(S().design)).toEqual([])
+    expect(total()).toBeCloseTo(45, 6)
+    S().setGentle(80)
+    expect(S().design.points.map((p) => p.id)).toEqual(original)
+    expect(S().design.folds).toHaveLength(1)
+    expect(total()).toBeCloseTo(45, 6)
+    S().setGentle(10)
+    expect(S().design.points.length).toBe(at10)
+    expect(steepFolds(S().design)).toEqual([])
+    expect(total()).toBeCloseTo(45, 6)
+  })
+
+  it('分けなかった曲げは、上限を変えてもそのまま', () => {
+    bend(4, 0, 35)
+    const n = S().design.points.length
+    S().setGentle(10)
+    expect(S().design.points.length).toBe(n)
+    expect(S().design.folds).toHaveLength(1)
+    expect(S().design.fabrication.gentleDeg).toBe(10)
+  })
+})
+
 describe('写真の反転', () => {
   it('片方だけ反転すると曲がる向きが逆になり、両方なら（180° 回転と同じ）変わらない', () => {
     expect(wireMirrored({ flipH: false, flipV: false })).toBe(false)

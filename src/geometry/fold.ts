@@ -13,6 +13,9 @@ export interface Fold {
   pointId: string
   a: number
   b: number
+  /** 1 か所の曲げを自動で分けた折れなら、もとの曲げの id と測定点の id。上限を変えたときにまとめ直して分け直す */
+  group?: string
+  groupPoint?: string
 }
 
 export const MAX_FOLD_DEG = 80

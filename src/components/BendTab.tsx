@@ -29,7 +29,7 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
   const steep = steepFolds(design).filter((i) => !range || editable.has(i))
   const labels = pieceLabels(design)
   const gentle = gentleOf(design.fabrication)
-  const setFabrication = useDesignStore.getState().setFabrication
+  const setGentle = useDesignStore.getState().setGentle
   const folds = design.points
     .map((p, i) => ({ i, fold: design.folds.find((x) => x.pointId === p.id) }))
     .filter((x): x is { i: number; fold: NonNullable<typeof x.fold> } => !!x.fold)
@@ -156,12 +156,12 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
             min={1}
             disabled={!!draft}
             label="継ぎ目 1 か所の折れ角の上限"
-            onChange={(v) => v >= 1 && setFabrication({ gentleDeg: Math.min(v, MAX_FOLD_DEG) })}
+            onChange={(v) => v >= 1 && setGentle(Math.min(v, MAX_FOLD_DEG))}
           />
           <span>°</span>
           <span className="pl-2 text-sm text-[#777]">（1〜{MAX_FOLD_DEG}°）</span>
         </div>
-        <p className="mt-1 text-sm">これより急な曲げは、部品を細かく分けて数か所で折ります。小さくするほど溶接しやすくなりますが、部品の数が増えます。</p>
+        <p className="mt-1 text-sm">これより急な曲げは、部品を細かく分けて数か所で折ります。入力するとすぐに分け直します。大きくするほど部品は少なくなり、小さくするほど溶接しやすくなります。</p>
       </fieldset>
 
       <WirePanel view={wireView} onView={onWireView} />

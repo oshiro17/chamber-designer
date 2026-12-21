@@ -86,12 +86,13 @@ export function parseDesign(raw: unknown): { ok: true; design: Design } | { ok: 
     const distance = numOrBlank(p.distance)
     const diameter = numOrBlank(p.diameter)
     if (distance === null || diameter === null) return { ok: false, error: '測定点の距離・直径が数値ではありません' }
-    points.push({ id: typeof p.id === 'string' ? p.id : newId(), distance, diameter })
+    points.push({ id: typeof p.id === 'string' ? p.id : newId(), distance, diameter, ...(p.auto === true ? { auto: true } : {}) })
   }
   const folds: Fold[] = []
   for (const f of (Array.isArray(d.folds) ? d.folds : []) as Record<string, unknown>[]) {
     if (typeof f.pointId !== 'string' || !isNum(f.a) || !isNum(f.b)) return { ok: false, error: '曲げのデータが正しくありません' }
-    folds.push({ id: typeof f.id === 'string' ? f.id : newId('f'), pointId: f.pointId, a: f.a, b: f.b })
+    const group = typeof f.group === 'string' && typeof f.groupPoint === 'string' ? { group: f.group, groupPoint: f.groupPoint } : {}
+    folds.push({ id: typeof f.id === 'string' ? f.id : newId('f'), pointId: f.pointId, a: f.a, b: f.b, ...group })
   }
   // 以前の滑らかな曲げは、中心に最も近い測定点（先頭・末尾以外）での折れに置き換える
   for (const b of (Array.isArray(d.bends) ? d.bends : []) as Record<string, unknown>[]) {
