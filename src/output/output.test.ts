@@ -208,18 +208,14 @@ describe('A3 への入れ方', () => {
 describe('型紙中央の表示', () => {
   const named = fabr.unrolled.map((u, i) => pieceDrawing(u, fabr.fab.pieces[i], 'RZ421'))
 
-  it('チャンバー名が全部品に入り、折れる継ぎ目の両側の部品に、相手の部品との折れ角が入る', () => {
-    const n = fabr.fab.pieces.length
+  it('チャンバー名が全部品に入り、折れる継ぎ目の手前の部品にだけ折れ角が入る', () => {
     named.forEach((d, i) => {
-      const has = (t: string) => d.items.some((it) => it.kind === 'text' && it.text === t)
-      expect(has('RZ421')).toBe(true)
+      expect(d.items.some((it) => it.kind === 'text' && it.text === 'RZ421')).toBe(true)
       const p = fabr.fab.pieces[i]
-      const out = foldAngleDeg(p.dir, p.n1)
-      const inn = foldAngleDeg(p.dir, p.n0)
-      expect(has(`${out.toFixed(1)}\u00b0 to PART ${i + 2}`)).toBe(i < n - 1 && out > 0.05)
-      expect(has(`${inn.toFixed(1)}\u00b0 to PART ${i}`)).toBe(i > 0 && inn > 0.05)
-      // 切り口の文字にも折れ角と切り口の傾きが入る
-      if (i < n - 1) expect(has(`J${i + 2} to PART ${i + 2}${out > 0.05 ? `  BEND ${out.toFixed(1)}\u00b0  CUT ${(out / 2).toFixed(1)}\u00b0` : '  STRAIGHT'}`)).toBe(true)
+      const label = `${foldAngleDeg(p.dir, p.n1).toFixed(1)}\u00b0 to PART ${i + 2}`
+      const folded = foldAngleDeg(p.dir, p.n1) > 0.05
+      expect(d.items.some((it) => it.kind === 'text' && it.text === label)).toBe(folded)
+      expect(d.items.some((it) => it.kind === 'text' && it.text.includes('\u00b0 to PART'))).toBe(folded)
     })
   })
 

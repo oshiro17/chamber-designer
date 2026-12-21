@@ -5,7 +5,7 @@ import { pagesToPdf } from '../output/pdf'
 import { pageToSvg } from '../output/svg'
 import { editedRange, pieceLabels, useDesignStore } from '../store/designStore'
 import { downloadBlob } from '../store/persist'
-import { useSavedName, useWatermark } from './usePages'
+import { printPieces, printScope, useSavedName, useWatermark } from './usePages'
 
 export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | null; pages: Page[] }) {
   const print = useDesignStore((s) => s.design.print)
@@ -18,20 +18,49 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
   const design = useDesignStore((s) => s.design)
   const edited = editedRange(design)
   const labels = pieceLabels(design)
+  const scope = printScope(design)
+  const picked = new Set(printPieces(design) ?? labels.map((_, k) => k))
+  const pickIds = (ks: number[]) => setPrint({ scope: 'pick', pieces: ks.map((k) => design.points[k].id) })
+  const toggle = (k: number) => pickIds(picked.has(k) ? [...picked].filter((x) => x !== k) : [...picked, k])
 
   return (
     <div className="flex flex-col gap-3">
-      {edited && (
+      {labels.length > 0 && (
         <fieldset className="group">
           <legend>印刷する部品</legend>
           <div className="flex flex-col gap-1">
             <label className="flex items-center gap-1">
-              <input type="radio" checked={print.scope !== 'all'} onChange={() => setPrint({ scope: 'edited' })} /> 編集した部品だけ（{labels[edited[0]]}〜{labels[edited[1] - 1]}）
+              <input type="radio" checked={scope === 'all'} onChange={() => setPrint({ scope: 'all' })} /> 全体（{labels.length} 部品）
             </label>
+            {edited && (
+              <label className="flex items-center gap-1">
+                <input type="radio" checked={scope === 'edited'} onChange={() => setPrint({ scope: 'edited' })} /> 編集した部品だけ（{labels[edited[0]]}〜{labels[edited[1] - 1]}）
+              </label>
+            )}
             <label className="flex items-center gap-1">
-              <input type="radio" checked={print.scope === 'all'} onChange={() => setPrint({ scope: 'all' })} /> 全体（{labels.length} 部品）
+              <input type="radio" checked={scope === 'pick'} onChange={() => pickIds([...picked])} /> 選んだ部品だけ
             </label>
           </div>
+          {scope === 'pick' && (
+            <>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {labels.map((l, k) => (
+                  <button key={k} className={`btn !min-h-8 !px-2 ${picked.has(k) ? 'on' : ''}`} onClick={() => toggle(k)}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-1 flex gap-2">
+                <button className="btn !min-h-8" onClick={() => pickIds(labels.map((_, k) => k))}>
+                  すべて選ぶ
+                </button>
+                <button className="btn !min-h-8" onClick={() => pickIds([])}>
+                  すべて外す
+                </button>
+              </div>
+              {picked.size === 0 && <p className="warn mt-1">印刷する部品を選んでください。</p>}
+            </>
+          )}
         </fieldset>
       )}
       <fieldset className="group">

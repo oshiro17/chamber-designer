@@ -18,8 +18,10 @@ export interface PrintSettings {
   watermark?: string
   /** 透かしの濃さ（0 = 白、1 = 黒） */
   watermarkShade?: number
-  /** 部分編集した設計で、all = 全部品、edited = 編集した部品だけを印刷する。未指定は edited */
-  scope?: 'all' | 'edited'
+  /** all = 全部品、edited = 部分編集した部品だけ、pick = pieces で選んだ部品だけを印刷する。未指定は、部分編集した設計なら edited、それ以外は all */
+  scope?: 'all' | 'edited' | 'pick'
+  /** scope が pick のときに印刷する部品。部品の始端の測定点の id */
+  pieces?: string[]
 }
 
 export type Layer = 'cut' | 'mark' | 'guide' | 'frame' | 'info' | 'watermark'
@@ -108,13 +110,10 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, name = '', waterma
   const no = fab.label
 
   // 中央の文字のまとまり。上下は切り口の文字と A〜D の印の分を空け、左右は短いほうの切り口の弦の長さに収める
-  // 前後の部品との折れ角。0 に近ければまっすぐつなぐ
-  const foldIn = fab.prevLabel ? foldAngleDeg(fab.dir, fab.n0) : 0
-  const fold = fab.nextLabel ? foldAngleDeg(fab.dir, fab.n1) : 0
+  const fold = foldAngleDeg(fab.dir, fab.n1)
   const rows: { text: string; size: number; circle?: boolean }[] = []
   if (printable(name)) rows.push({ text: printable(name), size: 7 })
   rows.push({ text: no, size: 16, circle: true })
-  if (fab.prevLabel && foldIn > 0.05) rows.push({ text: `${foldIn.toFixed(1)}\u00b0 to PART ${fab.prevLabel}`, size: 5 })
   if (fab.nextLabel && fold > 0.05) rows.push({ text: `${fold.toFixed(1)}\u00b0 to PART ${fab.nextLabel}`, size: 5 })
   rows.push({ text: `L ${fab.length.toFixed(1)}  OD ${fab.d0Outer.toFixed(1)}-${fab.d1Outer.toFixed(1)}`, size: 2.6 })
   const rowH = (r: (typeof rows)[number]) => (r.circle ? r.size * 1.6 + 2 : r.size * 1.35)
@@ -176,13 +175,9 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, name = '', waterma
     items.push({ kind: 'text', x: ax, y: ay1 - 1.5, text: 'FLOW', size: 2.5, anchor: 'middle', layer: 'info' })
   }
 
-  // 切り口ごとに、つなぐ部品との折れ角（BEND）と、切り口が軸の直角から傾く角度（CUT = 折れ角の半分）を書く
-  const angles = (deg: number) => (deg > 0.05 ? `  BEND ${deg.toFixed(1)}\u00b0  CUT ${(deg / 2).toFixed(1)}\u00b0` : '  STRAIGHT')
   const j = fab.index + 1
-  const t0 = fab.prevLabel ? `J${j} to PART ${fab.prevLabel}${angles(foldIn)}` : 'J1 ENGINE'
-  const t1 = fab.nextLabel ? `J${j + 1} to PART ${fab.nextLabel}${angles(fold)}` : `J${j + 1} OUTLET`
-  items.push({ kind: 'text', x: mid0[0], y: mid0[1] - 2, text: t0, size: 2.6, anchor: 'middle', layer: 'info' })
-  items.push({ kind: 'text', x: mid1[0], y: mid1[1] + 4.5, text: t1, size: 2.6, anchor: 'middle', layer: 'info' })
+  items.push({ kind: 'text', x: mid0[0], y: mid0[1] - 2, text: fab.prevLabel ? `J${j} to PART ${fab.prevLabel}` : 'J1 ENGINE', size: 2.6, anchor: 'middle', layer: 'info' })
+  items.push({ kind: 'text', x: mid1[0], y: mid1[1] + 4.5, text: fab.nextLabel ? `J${j + 1} to PART ${fab.nextLabel}` : `J${j + 1} OUTLET`, size: 2.6, anchor: 'middle', layer: 'info' })
 
   return { items, w: u.bbox.maxX, h: H, label: no }
 }

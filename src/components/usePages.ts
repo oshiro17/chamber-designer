@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { Fabrication } from '../geometry/fabrication'
 import { layoutPages, pieceDrawing, WM_SHADE, type Page } from '../output/layout'
+import type { Design } from '../store/design'
 import { editedRange, useDesignStore } from '../store/designStore'
 import { listSaved } from '../store/library'
 
@@ -31,16 +32,34 @@ export function usePages(fabrication: Fabrication | null): Page[] {
     if (!fabrication || fabrication.errors.length > 0) return []
     const drawings = fabrication.unrolled
       .map((u, i) => pieceDrawing(u, fabrication.fab.pieces[i], name, watermark, typeof shade === 'number' ? shade : WM_SHADE))
-      .filter((_, i) => !range || (i >= range[0] && i < range[1]))
+      .filter((_, i) => !range || range.includes(i))
     return layoutPages(drawings, { orientation, margin: MARGIN, overlap: OVERLAP })
   }, [fabrication, orientation, name, watermark, shade, range])
 }
 
-/** 印刷する部品の範囲 [a, b)。編集した部品だけを印刷するときだけ返し、全部品なら null */
-export function usePrintRange(): [number, number] | null {
+/** 印刷の範囲の選び方。未指定なら、部分編集した設計は編集した部品だけ、それ以外は全部品 */
+export function printScope(d: Design): 'all' | 'edited' | 'pick' {
+  const s = d.print.scope
+  if (s === 'pick' || (s === 'edited' && editedRange(d))) return s
+  if (s === 'all') return 'all'
+  return editedRange(d) ? 'edited' : 'all'
+}
+
+/** 印刷する部品の番号（0 始まり）。全部品を印刷するなら null */
+export function printPieces(d: Design): number[] | null {
+  const scope = printScope(d)
+  if (scope === 'all') return null
+  const n = d.points.length - 1
+  if (scope === 'edited') {
+    const [a, b] = editedRange(d)!
+    return Array.from({ length: b - a }, (_, k) => a + k)
+  }
+  const ids = new Set(d.print.pieces ?? [])
+  return Array.from({ length: Math.max(0, n) }, (_, k) => k).filter((k) => ids.has(d.points[k].id))
+}
+
+export function usePrintRange(): number[] | null {
   const design = useDesignStore((s) => s.design)
-  const a = design.edited ? editedRange(design)?.[0] : undefined
-  const b = design.edited ? editedRange(design)?.[1] : undefined
-  const all = design.print.scope === 'all'
-  return useMemo(() => (a === undefined || b === undefined || all ? null : [a, b]), [a, b, all])
+  const key = JSON.stringify(printPieces(design))
+  return useMemo(() => JSON.parse(key) as number[] | null, [key])
 }
