@@ -1,5 +1,5 @@
 import { degrees, PDFDocument, rgb, StandardFonts } from 'pdf-lib'
-import { mmToPt, type Page } from './layout'
+import { mmToPt, printable, type Page } from './layout'
 
 const COLORS = {
   cut: rgb(0, 0, 0),
@@ -7,10 +7,9 @@ const COLORS = {
   guide: rgb(0.42, 0.45, 0.5),
   frame: rgb(0.22, 0.25, 0.32),
   info: rgb(0.11, 0.3, 0.85),
+  watermark: rgb(0.82, 0.83, 0.85),
 }
 
-/** PDF の標準フォント（WinAnsi）で書けない文字（日本語など）は ? に置き換える */
-export const pdfSafe = (t: string): string => t.replace(/[^\x20-\x7e\u00b0]/g, '?')
 
 /** ページ座標（mm、左上原点、y 下向き）を PDF 座標（pt、左下原点、y 上向き）へ変換してPDFを作る */
 export async function pagesToPdf(pages: Page[]): Promise<Uint8Array> {
@@ -26,7 +25,8 @@ export async function pagesToPdf(pages: Page[]): Promise<Uint8Array> {
       const color = COLORS[it.layer]
       if (it.kind === 'text') {
         const size = mmToPt(it.size)
-        const text = pdfSafe(it.text)
+        const text = printable(it.text)
+        if (!text) continue
         const w = font.widthOfTextAtSize(text, size)
         const dx = it.anchor === 'middle' ? -w / 2 : it.anchor === 'end' ? -w : 0
         // ページ座標の時計回りは、y が上向きの PDF では反時計回りの逆向きになる。中央・右寄せのずらしも文字の向きに沿わせる

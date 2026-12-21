@@ -6,8 +6,8 @@ import { computeProfile } from '../geometry/profile'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import type { FabPiece } from '../geometry/segmentation'
 import { unrollPiece } from '../geometry/unroll'
-import { clipItems, foldAngleDeg, layoutPages, mmToPt, pieceDrawing, rotateDrawing, type LineItem, type PrintSettings } from './layout'
-import { pagesToPdf, pdfSafe } from './pdf'
+import { clipItems, foldAngleDeg, layoutPages, mmToPt, pieceDrawing, printable, rotateDrawing, type LineItem, type PrintSettings } from './layout'
+import { pagesToPdf } from './pdf'
 import { pageToSvg } from './svg'
 
 const prof = computeProfile(SAMPLE_POINTS.map((p, i) => ({ id: String(i), ...p })), { diameterKind: 'outer', thickness: 1 })
@@ -220,8 +220,26 @@ describe('型紙中央の表示', () => {
     })
   })
 
-  it('PDF に書けない文字（日本語）は ? にする', () => {
-    expect(pdfSafe('RZ421 改 12.5\u00b0')).toBe('RZ421 ? 12.5\u00b0')
+  it('PDF に書けない文字（日本語）は消す', () => {
+    expect(printable('RZ421 改 12.5\u00b0')).toBe('RZ421 12.5\u00b0')
+    expect(printable('純正')).toBe('')
+  })
+
+  it('保存した名前を、輪郭の内側に薄い文字の透かしとして入れる。日本語は消し、空なら入れない', () => {
+    const big = fabr.unrolled.reduce((a, u) => (u.bbox.maxX * u.bbox.maxY > a.bbox.maxX * a.bbox.maxY ? u : a))
+    const i = fabr.unrolled.indexOf(big)
+    const wm = (mark: string) => pieceDrawing(big, fabr.fab.pieces[i], fabr.unrolled.length, '', mark).items.filter((it) => it.layer === 'watermark')
+    const items = wm('KX125 純正')
+    expect(items.length).toBeGreaterThan(0)
+    for (const it of items) {
+      expect(it.kind === 'text' && it.text).toBe('KX125')
+      if (it.kind === 'text') {
+        expect(it.x).toBeGreaterThan(0)
+        expect(it.x).toBeLessThan(big.bbox.maxX)
+      }
+    }
+    expect(wm('純正')).toEqual([])
+    expect(wm('')).toEqual([])
   })
 })
 

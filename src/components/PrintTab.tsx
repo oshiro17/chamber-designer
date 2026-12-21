@@ -5,10 +5,13 @@ import { pagesToPdf } from '../output/pdf'
 import { pageToSvg } from '../output/svg'
 import { useDesignStore } from '../store/designStore'
 import { downloadBlob } from '../store/persist'
+import { useSavedName, useWatermark } from './usePages'
 
 export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | null; pages: Page[] }) {
   const print = useDesignStore((s) => s.design.print)
   const setPrint = useDesignStore((s) => s.setPrint)
+  const watermark = useWatermark()
+  const savedName = useSavedName()
   const [busy, setBusy] = useState(false)
   const ready = !!fabrication && fabrication.errors.length === 0 && pages.length > 0
 
@@ -25,6 +28,16 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
               <input type="radio" checked={print.orientation === 'portrait'} onChange={() => setPrint({ orientation: 'portrait' })} /> 縦
             </label>
           </div>
+          <label className="flex flex-col gap-1">
+            透かしの文字（各パーツに薄く入ります。空欄なら入れません）
+            <input type="text" className="w-64" value={watermark} placeholder="例: KX125" onChange={(e) => setPrint({ watermark: e.target.value })} />
+          </label>
+          {typeof print.watermark === 'string' && print.watermark !== savedName && savedName && (
+            <button className="btn self-start" onClick={() => setPrint({ watermark: undefined })}>
+              保存した名前（{savedName}）に戻す
+            </button>
+          )}
+          <p className="text-sm">英数字だけが印刷されます。日本語などの文字は消えます。</p>
         </div>
       </fieldset>
 
