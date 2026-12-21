@@ -1,4 +1,4 @@
-import { buildFoldPieces, type FoldedAxis } from './fold'
+import { buildFoldPieces, MIN_FOLD_PIECE, type FoldedAxis } from './fold'
 import type { Station } from './profile'
 import type { FabResult } from './segmentation'
 import { jointMismatch, unrollPiece, type UnrolledPiece } from './unroll'
@@ -22,7 +22,7 @@ export interface Fabrication {
   warnings: string[]
 }
 
-export const SHORT_PIECE = 10
+export const SHORT_PIECE = MIN_FOLD_PIECE
 
 /** 測定点の間ごとに 1 部品を作って展開する。部品の数は必ず「測定点の数 − 1」 */
 export function computeFabrication(stations: Station[], axis: FoldedAxis, settings: FabricationSettings, labels: readonly string[] = []): Fabrication {

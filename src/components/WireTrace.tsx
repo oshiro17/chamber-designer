@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { GENTLE_FOLD_DEG, MAX_FOLD_DEG } from '../geometry/fold'
+import { GENTLE_FOLD_DEG, MAX_FOLD_DEG, MIN_FOLD_PIECE } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { darkness, detectWire, snapTrace, type Gray } from '../geometry/wireSnap'
 import { refineForWire, type Pt2, type WireRefine } from '../geometry/wireTrace'
@@ -107,7 +107,7 @@ function useWireRefine(): WireResult | null {
     // 部分編集中は、写真の針金を曲げ直す範囲だけの形として読み取り、範囲の外の測定点はそのまま残す
     const S = profile.stations.map((st) => st.s)
     const [a, b] = partialRange(design) ?? [0, S.length - 1]
-    const refine = refineForWire(trace, S.slice(a, b + 1).map((s) => s - S[a]), 3, MIN_PIECE, SMOOTH_MM, GENTLE_FOLD_DEG)
+    const refine = refineForWire(trace, S.slice(a, b + 1).map((s) => s - S[a]), 3, MIN_PIECE, SMOOTH_MM, GENTLE_FOLD_DEG, MIN_FOLD_PIECE)
     if (!refine) return null
     const stationS = [...S.slice(0, a), ...refine.stationS.map((s) => s + S[a]), ...S.slice(b + 1)]
     const foldDeg = stationS.map((_, i) => (i > a && i < a + refine.stationS.length - 1 ? refine.fit.foldDeg[i - a] : 0))
@@ -419,7 +419,7 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
           </div>
           {(result?.refine.stuckFold ?? []).map((j) => (
             <p key={`f${j}`} className="warn mt-1">
-              △ No.{j + 1 + off} の折れ角が {Math.abs(fit!.foldDeg[j]).toFixed(1)}° あり、{GENTLE_FOLD_DEG}° を超えています。これ以上分けると部品が {MIN_PIECE}mm より短くなるため、分けていません。
+              △ No.{j + 1 + off} の折れ角が {Math.abs(fit!.foldDeg[j]).toFixed(1)}° あり、{GENTLE_FOLD_DEG}° を超えています。これ以上分けると部品が {MIN_FOLD_PIECE}mm より短くなるため、分けていません。
             </p>
           ))}
           {stuck.map(({ j, d }) => (

@@ -1,4 +1,4 @@
-import { foldParams, GENTLE_FOLD_DEG, MAX_FOLD_DEG } from '../geometry/fold'
+import { foldParams, GENTLE_FOLD_DEG, MAX_FOLD_DEG, MIN_FOLD_PIECE } from '../geometry/fold'
 import { bendProblem, draftFold, foldablePoints, partialRange, pieceLabels, steepFolds, useDesignStore } from '../store/designStore'
 import { useDerived } from '../store/derived'
 import { NumberField } from './NumberField'
@@ -126,7 +126,14 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
               </div>
               {problem && <p className="warn mt-1">決定できません: {problem}</p>}
               <div className="mt-2 flex gap-2">
-                <button className="btn primary" disabled={!!problem || !(draft.thetaDeg >= 0)} onClick={confirmAmount}>
+                <button className="btn primary" disabled={!!problem || !(draft.thetaDeg >= 0)} onClick={() =>
+                    confirmAmount(
+                      draft.thetaDeg > GENTLE_FOLD_DEG + 1e-6 &&
+                        window.confirm(
+                          `折れ角 ${draft.thetaDeg.toFixed(1)}° は ${GENTLE_FOLD_DEG}° を超えていて、継ぎ目が急になり溶接しにくくなります。\n\n自動で部品を細かく分けて対応しますか？（同じ向きの ${GENTLE_FOLD_DEG}° 以下の曲げに分けます。部品は最短 ${MIN_FOLD_PIECE}mm）\n\n［キャンセル］を押すと、分けずにこのまま曲げます。`,
+                        ),
+                    )
+                  }>
                   決定
                 </button>
                 <button className="btn" onClick={cancelBend}>

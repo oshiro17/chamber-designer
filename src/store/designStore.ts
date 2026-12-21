@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { buildFoldedCenterline, foldAngle, foldedAxis, foldFromParams, GENTLE_FOLD_DEG, isFolded, MAX_FOLD_DEG, type Fold, type FoldedAxis } from '../geometry/fold'
+import { buildFoldedCenterline, foldAngle, foldedAxis, foldFromParams, GENTLE_FOLD_DEG, isFolded, MAX_FOLD_DEG, MIN_FOLD_PIECE, type Fold, type FoldedAxis } from '../geometry/fold'
 import type { FabricationSettings } from '../geometry/fabrication'
 import { computeProfile, type DiameterKind, type MeasurementPoint, type Station } from '../geometry/profile'
 import { checkShape } from '../geometry/shapeCheck'
@@ -71,7 +71,8 @@ interface State {
   setPhi: (deg: number) => void
   confirmDir: () => void
   setAmount: (patch: { thetaDeg?: number }) => void
-  confirmAmount: () => void
+  /** 角度を決めて曲げを追加する。spread なら、折れ角が目安を超える曲げを測定点を足して数か所に分ける */
+  confirmAmount: (spread?: boolean) => void
   cancelBend: () => void
   removeBend: (id: string) => void
   removeAllBends: () => void
@@ -246,7 +247,7 @@ export function designWithStations(d: Design, stationS: number[]): Design {
 const DEG = Math.PI / 180
 /** 曲げを分けるときの折る位置の間隔の目安 [mm] */
 const SPREAD_STEP = 40
-export const MIN_PIECE_LEN = 25
+export const MIN_PIECE_LEN = MIN_FOLD_PIECE
 
 /** 折れ角が maxDeg を超える測定点の番号 */
 export const steepFolds = (d: Design, maxDeg = GENTLE_FOLD_DEG): number[] =>
@@ -257,9 +258,10 @@ export const steepFolds = (d: Design, maxDeg = GENTLE_FOLD_DEG): number[] =>
 /**
  * 折れ角が maxDeg を超える曲げを、前後に測定点を足して k か所（奇数）に等しく分けて折る。
  * 同じ向きの小さな折れを重ねるので、その先の向きは変わらない。角が少し丸くなる分だけ、その先の位置がわずかに動く。
- * 隣の曲げや端との間に入りきらない場合は分けられる数だけ分け、maxDeg を超えたままの測定点を stuck に返す
+ * 隣の曲げや端との間に入りきらない場合は分けられる数だけ分け、maxDeg を超えたままの測定点を stuck に返す。
+ * only に測定点の id を渡すと、その測定点の曲げだけを分ける
  */
-export function spreadFolds(d: Design, maxDeg = GENTLE_FOLD_DEG, minLen = MIN_PIECE_LEN): { design: Design; stuck: number[] } {
+export function spreadFolds(d: Design, maxDeg = GENTLE_FOLD_DEG, minLen = MIN_PIECE_LEN, only?: string): { design: Design; stuck: number[] } {
   const pr = profileOf(d)
   if (!pr.ok) return { design: d, stuck: [] }
   const S = pr.profile.stations.map((st) => st.s)
@@ -274,7 +276,7 @@ export function spreadFolds(d: Design, maxDeg = GENTLE_FOLD_DEG, minLen = MIN_PI
   folded.forEach((i, n) => {
     const f = byIdx[i]!
     const th = foldAngle(f) / DEG
-    if (th <= maxDeg + 1e-9 || !editable.has(i)) {
+    if (th <= maxDeg + 1e-9 || !editable.has(i) || (only && d.points[i].id !== only)) {
       targets.push({ s: S[i], a: f.a, b: f.b, from: i })
       return
     }
@@ -298,17 +300,31 @@ export function spreadFolds(d: Design, maxDeg = GENTLE_FOLD_DEG, minLen = MIN_PI
     if (th / k > maxDeg + 1e-9) stuck.push(i)
     for (let q = -m; q <= m; q++) targets.push({ s: S[i] + q * h, a: f.a / k, b: f.b / k, from: i })
   })
-  // 折る位置の近くに曲げのない測定点があれば、新しく足さずにその点で折る
+  // 折る位置から minLen 未満に曲げのない測定点があれば、新しく足さずにその点で折る（部品を minLen より短くしない）
   const foldedSet = new Set(folded)
   for (const t of targets) {
-    const near = S.findIndex((v, j) => Math.abs(v - t.s) < minLen / 2 && (!foldedSet.has(j) || j === t.from) && (!range || (j > range[0] && j < range[1]) || j === t.from))
+    let near = -1
+    S.forEach((v, j) => {
+      const ok = (!foldedSet.has(j) || j === t.from) && (!range || (j > range[0] && j < range[1]) || j === t.from)
+      if (ok && Math.abs(v - t.s) < minLen && (near < 0 || Math.abs(v - t.s) < Math.abs(S[near] - t.s))) near = j
+    })
     if (near >= 0) t.s = S[near]
+  }
+  // 同じ測定点に寄った折れはまとめる（同じ向きの折れの和なので、その先の向きは変わらない）
+  const merged = new Map<number, { s: number; a: number; b: number }>()
+  for (const t of targets) {
+    const key = Math.round(t.s * 1e6)
+    const m = merged.get(key)
+    if (m) {
+      m.a += t.a
+      m.b += t.b
+    } else merged.set(key, { s: t.s, a: t.a, b: t.b })
   }
   const all = [...S, ...targets.map((t) => t.s)].sort((x, y) => x - y)
   const stationS = all.filter((v, j) => j === 0 || v - all[j - 1] > 1e-6)
   const next = designWithStations(d, stationS)
   const idOf = (v: number) => next.points[stationS.findIndex((x) => Math.abs(x - v) <= 1e-6)].id
-  const folds: Fold[] = targets.map((t) => ({ id: newId('f'), pointId: idOf(t.s), a: t.a, b: t.b }))
+  const folds: Fold[] = [...merged.values()].map((t) => ({ id: newId('f'), pointId: idOf(t.s), a: t.a, b: t.b }))
   const stuckIdx = stuck.map((i) => stationS.findIndex((x) => Math.abs(x - S[i]) <= 1e-6))
   return { design: { ...next, folds }, stuck: stuckIdx }
 }
@@ -437,7 +453,7 @@ export const useDesignStore = create<State>((set, get) => {
       const dr = get().draft
       if (dr?.step === 'amount') set({ draft: { ...dr, ...patch } })
     },
-    confirmAmount: () => {
+    confirmAmount: (spread = false) => {
       const { draft, design } = get()
       const f = draftFold(design, draft)
       if (!f) return
@@ -446,11 +462,22 @@ export const useDesignStore = create<State>((set, get) => {
         set({ message: problem })
         return
       }
-      set({
-        design: { ...design, folds: [...design.folds.filter((x) => x.pointId !== f.pointId), { ...f, id: newId('f') }] },
-        draft: null,
-        message: '曲げを追加しました',
-      })
+      const added: Design = { ...design, folds: [...design.folds.filter((x) => x.pointId !== f.pointId), { ...f, id: newId('f') }] }
+      if (spread && foldAngle(f) > GENTLE_FOLD_DEG * DEG + 1e-9) {
+        const { design: next, stuck } = spreadFolds(added, GENTLE_FOLD_DEG, MIN_PIECE_LEN, f.pointId)
+        if (!foldsProblem(next, next.folds)) {
+          const n = next.points.length - design.points.length
+          set({
+            design: next,
+            draft: null,
+            message:
+              `曲げを追加し、部品を細かく分けました（測定点を ${n} 点追加）` +
+              (stuck.length > 0 ? `。隣の曲げや端との間が狭く、${GENTLE_FOLD_DEG}° を超えたままの箇所があります` : ''),
+          })
+          return
+        }
+      }
+      set({ design: added, draft: null, message: '曲げを追加しました' })
     },
     cancelBend: () => set({ draft: null, message: '' }),
     removeBend: (id) => {

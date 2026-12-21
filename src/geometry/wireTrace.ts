@@ -183,7 +183,7 @@ export interface WireRefine {
 
 /**
  * 針金の線を smoothMm [mm] 幅でならしてから、ずれが tol [mm] を超える区間と、端の折れ角が maxFoldDeg を超える区間を
- * 等分して測定点を足し、読み取り直すことを繰り返す。部品は minLen [mm] より短くしない
+ * 等分して測定点を足し、読み取り直すことを繰り返す。部品は、ずれで分けるときは minLen、折れ角で分けるときは minFoldLen [mm] より短くしない
  */
 export function refineForWire(
   raw: readonly Pt2[],
@@ -192,7 +192,8 @@ export function refineForWire(
   minLen = 25,
   smoothMm = 0,
   maxFoldDeg = Infinity,
-  maxRounds = 16,
+  minFoldLen = minLen,
+  maxRounds = 24,
 ): WireRefine | null {
   const trace = smoothMm > 0 ? smoothWire(raw, stationS[stationS.length - 1] - stationS[0], smoothMm) : [...raw]
   let s = [...stationS]
@@ -203,9 +204,10 @@ export function refineForWire(
     // 区間を何等分するか。折れ角が大きいほど細かく分ける（折れ角は両隣の部品の長さにほぼ比例する）。部品は minLen より短くしない
     const parts = fit.segDeviation.map((d, j) => {
       const fold = Math.max(Math.abs(f[j]), Math.abs(f[j + 1]))
-      let n = fold > maxFoldDeg ? Math.max(2, Math.ceil(fold / (maxFoldDeg * 0.9))) : d > tol ? 2 : 1
-      n = Math.min(n, Math.floor((s[j + 1] - s[j]) / minLen))
-      return n >= 2 ? n : 1
+      const len = s[j + 1] - s[j]
+      const byFold = fold > maxFoldDeg ? Math.min(Math.max(2, Math.ceil(fold / (maxFoldDeg * 0.9))), Math.floor(len / minFoldLen)) : 1
+      const byDev = d > tol && len / 2 >= minLen ? 2 : 1
+      return Math.max(1, byFold, byDev)
     })
     if (parts.every((n) => n === 1)) break
     const next: number[] = []

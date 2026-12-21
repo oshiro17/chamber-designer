@@ -4,7 +4,7 @@ import { foldAngle, foldParams } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import { defaultDesign, newId, parseDesign } from './design'
-import { axisOf, designWithStations, editedRange, foldablePoints, partialRange, pieceLabels, spreadFolds, startPartial, steepFolds, useDesignStore, wireFolds, wireMirrored, withWireFolds } from './designStore'
+import { axisOf, foldsByIndex as foldsByIdx, designWithStations, editedRange, foldablePoints, partialRange, pieceLabels, spreadFolds, startPartial, steepFolds, useDesignStore, wireFolds, wireMirrored, withWireFolds } from './designStore'
 import { foldFromParams } from '../geometry/fold'
 import type { Design } from './design'
 
@@ -255,7 +255,40 @@ describe('急な曲げを分ける', () => {
     const st = computeProfile(design.points, { diameterKind: 'outer', thickness: 1 })
     if (!st.ok) throw new Error('invalid')
     const ss = st.profile.stations.map((x) => x.s)
-    for (let j = 0; j + 1 < ss.length; j++) expect(ss[j + 1] - ss[j]).toBeGreaterThanOrEqual(12.5)
+    for (let j = 0; j + 1 < ss.length; j++) expect(ss[j + 1] - ss[j]).toBeGreaterThanOrEqual(7 - 1e-6)
+  })
+
+  it('曲げを決めるときに分けるを選ぶと、その曲げだけを 10° 以下に分け、足した部品は 7mm 以上', () => {
+    bend(6, 90, 14)
+    const before = S().design
+    S().startBend()
+    S().pickPoint(3)
+    S().confirmPick()
+    S().setPhi(0)
+    S().confirmDir()
+    S().setAmount({ thetaDeg: 45 })
+    S().confirmAmount(true)
+    const d = S().design
+    const folds = foldsByIdx(d)
+    // 分けなかった 14° の曲げはそのまま、45° は 10° 以下に分かれ、合計は 45°
+    expect(steepFolds(d).map((i) => d.points[i].id)).toEqual([before.points[6].id])
+    const sum = d.folds.filter((f) => f.pointId !== before.points[6].id).reduce((acc, f) => acc + foldAngle(f), 0)
+    expect((sum * 180) / Math.PI).toBeCloseTo(45, 6)
+    expect(folds.filter(Boolean).length).toBeGreaterThanOrEqual(6)
+    const r = computeProfile(d.points, { diameterKind: 'outer', thickness: 1 })
+    if (!r.ok) throw new Error('invalid')
+    const ss = r.profile.stations.map((x) => x.s)
+    const oldIds = new Set(before.points.map((p) => p.id))
+    for (let j = 0; j + 1 < ss.length; j++) {
+      if (oldIds.has(d.points[j].id) && oldIds.has(d.points[j + 1].id)) continue
+      expect(ss[j + 1] - ss[j]).toBeGreaterThanOrEqual(7 - 1e-6)
+    }
+  })
+
+  it('分けないを選ぶと、そのまま 1 か所で曲げる', () => {
+    bend(4, 0, 35)
+    expect(S().design.folds).toHaveLength(1)
+    expect(steepFolds(S().design)).toHaveLength(1)
   })
 
   it('ストアの操作で分けられ、10° 以下の曲げはそのまま', () => {
