@@ -12,7 +12,7 @@ export function Library() {
   /** 長押しで部品を選んでいる設計と、選んだ部品の番号（0 始まり） */
   const [pick, setPick] = useState<{ entry: SavedDesign; sel: number[] } | null>(null)
   const press = useRef<number | null>(null)
-  const { say, loadDesign, setSavedId, setTab } = useDesignStore.getState()
+  const { say, loadDesign, setSavedId, setTab, clearAll } = useDesignStore.getState()
 
   const startPress = (e: SavedDesign) => {
     cancelPress()
@@ -33,10 +33,20 @@ export function Library() {
       try {
         return overwrite(cur) ? cur.name : ''
       } catch {
-        return window.confirm(`「${cur.name}」に保存できませんでした。保存せずに「${target}」を開きますか？`) ? '' : null
+        return window.confirm(`「${cur.name}」に保存できませんでした。保存せずに${target}を開きますか？`) ? '' : null
       }
     }
-    return window.confirm(`「${target}」を開きます。いまの画面の内容は置き換わります（保存していない変更は消えます）`) ? '' : null
+    return window.confirm(`${target}を開きます。いまの画面の内容は置き換わります（保存していない変更は消えます）`) ? '' : null
+  }
+
+  /** 空の設計を開く */
+  const createNew = () => {
+    const saved = leaveCurrent('新しい設計')
+    if (saved === null) return
+    clearAll()
+    setTab('dimension')
+    say(saved ? `「${saved}」を保存して、新しい設計を開きました` : '新しい設計を開きました')
+    setOpen(false)
   }
 
   /** 選んだ部品だけを曲げ直す設計を作り、「名前 編集済み部品」として保存して開く */
@@ -49,7 +59,7 @@ export function Library() {
       return
     }
     const name = editedName(entry.name)
-    if (leaveCurrent(name) === null) return
+    if (leaveCurrent(`「${name}」`) === null) return
     try {
       const saved = saveNamed(name, design)
       loadDesign(design, name, saved.id)
@@ -130,7 +140,12 @@ export function Library() {
               onOk={() => openPartial(pick.entry, pick.sel)}
               onBack={() => setPick(null)}
             />
-          ) : list.length === 0 ? (
+          ) : (
+            <button className="btn primary mb-2 w-full" onClick={createNew}>
+              ＋ 新規作成
+            </button>
+          )}
+          {pick ? null : list.length === 0 ? (
             <p className="p-2 text-[#777]">保存した設計はありません</p>
           ) : (
             <table className="grid">
@@ -153,7 +168,7 @@ export function Library() {
                       <button
                         className="btn !min-h-8 !px-2"
                         onClick={() => {
-                          const saved = leaveCurrent(e.name)
+                          const saved = leaveCurrent(`「${e.name}」`)
                           if (saved === null) return
                           loadDesign(listSaved().find((x) => x.id === e.id)?.design ?? e.design, e.name, e.id)
                           if (saved) say(`「${saved}」を保存して「${e.name}」を開きました`)
