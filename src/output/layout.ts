@@ -81,7 +81,7 @@ export function foldAngleDeg(dir: Vec3, n: Vec3): number {
  * 部品 1 つ分の図形。座標は mm、原点は左上、y は下向き（外側から見た向き）。
  * 中央にチャンバー名・エンジン側からの部品番号・次の部品との折れ角を、部品の大きさに合わせて重ならないように置く
  */
-export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, name = '', watermark = '', watermarkShade = WM_SHADE): { items: DrawItem[]; w: number; h: number } {
+export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, name = '', watermark = '', watermarkShade = WM_SHADE): Drawing {
   const H = u.bbox.maxY
   const f = (p: Pt): Pt => [p[0], H - p[1]]
   const items: DrawItem[] = []
@@ -103,14 +103,14 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, nam
   const mid1 = f(u.edge1[Math.floor(n / 2)])
   const cx = (mid0[0] + mid1[0]) / 2
   const cy = (mid0[1] + mid1[1]) / 2
-  const no = fab.index + 1
+  const no = fab.label
 
   // 中央の文字のまとまり。上下は切り口の文字と A〜D の印の分を空け、左右は短いほうの切り口の弦の長さに収める
   const fold = foldAngleDeg(fab.dir, fab.n1)
   const rows: { text: string; size: number; circle?: boolean }[] = []
   if (printable(name)) rows.push({ text: printable(name), size: 7 })
-  rows.push({ text: String(no), size: 16, circle: true })
-  if (no < count && fold > 0.05) rows.push({ text: `${fold.toFixed(1)}\u00b0 to PART ${no + 1}`, size: 5 })
+  rows.push({ text: no, size: 16, circle: true })
+  if (fab.nextLabel && fold > 0.05) rows.push({ text: `${fold.toFixed(1)}\u00b0 to PART ${fab.nextLabel}`, size: 5 })
   rows.push({ text: `L ${fab.length.toFixed(1)}  OD ${fab.d0Outer.toFixed(1)}-${fab.d1Outer.toFixed(1)}`, size: 2.6 })
   const rowH = (r: (typeof rows)[number]) => (r.circle ? r.size * 1.6 + 2 : r.size * 1.35)
   const rowW = (r: (typeof rows)[number]) => (r.circle ? r.size * 1.6 : r.text.length * r.size * 0.58)
@@ -171,10 +171,11 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, nam
     items.push({ kind: 'text', x: ax, y: ay1 - 1.5, text: 'FLOW', size: 2.5, anchor: 'middle', layer: 'info' })
   }
 
-  items.push({ kind: 'text', x: mid0[0], y: mid0[1] - 2, text: no === 1 ? 'J1 ENGINE' : `J${no} to PART ${no - 1}`, size: 2.6, anchor: 'middle', layer: 'info' })
-  items.push({ kind: 'text', x: mid1[0], y: mid1[1] + 4.5, text: no === count ? `J${no + 1} OUTLET` : `J${no + 1} to PART ${no + 1}`, size: 2.6, anchor: 'middle', layer: 'info' })
+  const j = fab.index + 1
+  items.push({ kind: 'text', x: mid0[0], y: mid0[1] - 2, text: fab.prevLabel ? `J${j} to PART ${fab.prevLabel}` : 'J1 ENGINE', size: 2.6, anchor: 'middle', layer: 'info' })
+  items.push({ kind: 'text', x: mid1[0], y: mid1[1] + 4.5, text: fab.nextLabel ? `J${j + 1} to PART ${fab.nextLabel}` : `J${j + 1} OUTLET`, size: 2.6, anchor: 'middle', layer: 'info' })
 
-  return { items, w: u.bbox.maxX, h: H }
+  return { items, w: u.bbox.maxX, h: H, label: no }
 }
 
 function insidePolygon([x, y]: Pt, poly: readonly Pt[]): boolean {
@@ -332,6 +333,8 @@ interface Drawing {
   items: DrawItem[]
   w: number
   h: number
+  /** 部品番号。ページの見出しに使う */
+  label?: string
 }
 
 /** 図形を原点まわりに回して、左上が (0, 0) に来るよう平行移動する。文字も同じ角度だけ回すので、丸と番号などの位置関係は崩れない */
@@ -408,12 +411,13 @@ export function layoutPages(drawings: Drawing[], s: PrintSettings): Page[] {
   const alt: PrintSettings = { ...s, orientation: s.orientation === 'landscape' ? 'portrait' : 'landscape' }
   const altSize = pageSize(alt)
   const pages: { items: DrawItem[]; title: string; turned?: boolean; margin?: number }[] = []
+  const lab = (i: number) => drawings[i]?.label ?? String(i + 1)
   const fits: Block[] = []
   const big: Block[] = []
   const single = (b: Drawing, i: number, pw: number, ph: number, turned: boolean, mm = m) => {
     const w = pw - 2 * mm
     const h = ph - 2 * mm
-    pages.push({ items: translate(b.items, mm + (w - b.w) / 2, mm + (h - b.h) / 2), title: `PART ${i + 1}`, turned, margin: mm })
+    pages.push({ items: translate(b.items, mm + (w - b.w) / 2, mm + (h - b.h) / 2), title: `PART ${lab(i)}`, turned, margin: mm })
   }
   drawings.forEach((d0, i) => {
     const a = fitAngle(d0, W, H)
@@ -458,7 +462,7 @@ export function layoutPages(drawings: Drawing[], s: PrintSettings): Page[] {
   let y = 0
   let rowH = 0
   const flushPage = () => {
-    if (cur) pages.push({ items: cur.items, title: `PART ${cur.parts.map((p) => p + 1).join(', ')}` })
+    if (cur) pages.push({ items: cur.items, title: `PART ${cur.parts.map(lab).join(', ')}` })
     cur = null
   }
   for (const b of fits) {
@@ -526,8 +530,8 @@ export function layoutPages(drawings: Drawing[], s: PrintSettings): Page[] {
         if (r > 0) items.push({ kind: 'text', x: m + pw / 2, y: m + 4, text: `^ R${r}C${c + 1}`, size: 3, anchor: 'middle', layer: 'frame' })
         if (r < rows - 1) items.push({ kind: 'text', x: m + pw / 2, y: m + ph - 1, text: `v R${r + 2}C${c + 1}`, size: 3, anchor: 'middle', layer: 'frame' })
         // 分割したページは、どの部品の何枚目かを下の帯の中央に大きく書く
-        items.push({ kind: 'text', x: width / 2, y: height - m - 5, text: `PART ${b.piece + 1}   ${r * cols + c + 1} / ${rows * cols}`, size: 6, anchor: 'middle', layer: 'info' })
-        pages.push({ items, title: `PART ${b.piece + 1}  tile R${r + 1}C${c + 1} (${rows}x${cols}, overlap ${ov}mm)` })
+        items.push({ kind: 'text', x: width / 2, y: height - m - 5, text: `PART ${lab(b.piece)}   ${r * cols + c + 1} / ${rows * cols}`, size: 6, anchor: 'middle', layer: 'info' })
+        pages.push({ items, title: `PART ${lab(b.piece)}  tile R${r + 1}C${c + 1} (${rows}x${cols}, overlap ${ov}mm)` })
       }
     }
   }

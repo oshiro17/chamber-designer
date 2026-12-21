@@ -101,7 +101,7 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
             <tbody>
               {fab.pieces.map((p, i) => (
                 <tr key={i} className={p.length < SHORT_PIECE ? 'warn' : ''}>
-                  <td className="text-center">{i + 1}</td>
+                  <td className="text-center">{p.label}</td>
                   <td>
                     {p.s0.toFixed(0)}–{p.s1.toFixed(0)}
                   </td>
@@ -112,7 +112,7 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
                   <td>
                     <div className="flex items-center gap-1">
                       <select
-                        aria-label={`部品 ${i + 1} の溶接線の位置`}
+                        aria-label={`部品 ${p.label} の溶接線の位置`}
                         value={settings.pieceSeams?.[i] === undefined ? 'all' : (SEAM_DIRS.find((d) => d.deg === settings.pieceSeams?.[i])?.deg ?? 'custom')}
                         onChange={(e) => {
                           const v = e.target.value
@@ -134,7 +134,7 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
                         value={seamOf(settings, i)}
                         onChange={(v) => setPieceSeam(i, Number.isFinite(v) ? v : undefined)}
                         className="w-14"
-                        label={`部品 ${i + 1} の溶接線の角度`}
+                        label={`部品 ${p.label} の溶接線の角度`}
                       />
                       °
                     </div>

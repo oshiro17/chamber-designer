@@ -14,6 +14,7 @@ const stations = prof.profile.stations
 function piece(over: Partial<FabPiece>): FabPiece {
   return {
     index: 0,
+    label: '1',
     s0: 0,
     s1: 100,
     length: 100,

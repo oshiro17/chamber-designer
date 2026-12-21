@@ -16,7 +16,7 @@ const { stations, length: L } = prof.profile
 // 測定点 5（450mm）で上へ 25°、測定点 6（615mm）で手前へ 20° 折った形
 const axis = foldedAxis(stations, stations.map((_, i) => (i === 4 ? { a: 0.44, b: 0 } : i === 5 ? { a: 0, b: 0.35 } : undefined)))
 const fabr = computeFabrication(stations, axis, { seam: 180, allowance: 0 })
-const drawings = fabr.unrolled.map((u, i) => pieceDrawing(u, fabr.fab.pieces[i], fabr.unrolled.length))
+const drawings = fabr.unrolled.map((u, i) => pieceDrawing(u, fabr.fab.pieces[i]))
 const land: PrintSettings = { orientation: 'landscape', margin: 10, overlap: 15 }
 
 const segLen = (items: ReturnType<typeof clipItems>, layer = 'cut') =>
@@ -77,12 +77,12 @@ describe('layoutPages', () => {
 
   it('A3 に収まらない部品は複数ページへタイル分割され、重なり部分を除くと切断線が欠けない', () => {
     const big: FabPiece = {
-      index: 0, s0: 0, s1: 600, length: 600, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
+      index: 0, label: '1', s0: 0, s1: 600, length: 600, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
       r0: 150, r1: 150, d0Outer: 301, d1Outer: 301, n0: [1, 0, 0], n1: [1, 0, 0],
     }
     const u = unrollPiece(big, { seam: 180, allowance: 0 })
     if (!u.ok) throw new Error()
-    const d = pieceDrawing(u.piece, big, 1)
+    const d = pieceDrawing(u.piece, big)
     const tiles = layoutPages([d], land)
     expect(tiles.length).toBeGreaterThan(1)
     expect(tiles[0].title).toContain('tile')
@@ -95,24 +95,24 @@ describe('用紙ぎりぎりの部品', () => {
   it('有効幅（400mm）以内なら余白を詰めて 1 ページに収める', () => {
     const r = 395 / (2 * Math.PI)
     const p: FabPiece = {
-      index: 0, s0: 0, s1: 150, length: 150, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
+      index: 0, label: '1', s0: 0, s1: 150, length: 150, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
       r0: r, r1: r, d0Outer: 2 * r + 1, d1Outer: 2 * r + 1, n0: [1, 0, 0], n1: [1, 0, 0],
     }
     const u = unrollPiece(p, { seam: 180, allowance: 0 })
     if (!u.ok) throw new Error()
-    const pages = layoutPages([pieceDrawing(u.piece, p, 1)], land)
+    const pages = layoutPages([pieceDrawing(u.piece, p)], land)
     expect(pages).toHaveLength(1)
   })
 
   it('余白 30mm では入らない部品は、そのページだけ余白を詰めて 1 ページに収める（下限 5mm）', () => {
     const r = 390 / (2 * Math.PI)
     const p: FabPiece = {
-      index: 0, s0: 0, s1: 80, length: 80, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
+      index: 0, label: '1', s0: 0, s1: 80, length: 80, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
       r0: r, r1: r, d0Outer: 2 * r + 1, d1Outer: 2 * r + 1, n0: [1, 0, 0], n1: [1, 0, 0],
     }
     const u = unrollPiece(p, { seam: 180, allowance: 0 })
     if (!u.ok) throw new Error()
-    const d = pieceDrawing(u.piece, p, 1)
+    const d = pieceDrawing(u.piece, p)
     const pages = layoutPages([d], { orientation: 'landscape', margin: 30, overlap: 0 })
     expect(pages).toHaveLength(1)
     const xs = pages[0].items.flatMap((it) => (it.kind === 'line' && it.layer === 'cut' ? it.pts.map((q) => q[0]) : []))
@@ -139,13 +139,13 @@ describe('pieceDrawing', () => {
 
 describe('A3 への入れ方', () => {
   const cone = (over: Partial<FabPiece>): FabPiece => ({
-    index: 0, s0: 0, s1: 260, length: 260, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
+    index: 0, label: '1', s0: 0, s1: 260, length: 260, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
     r0: 62, r1: 12, d0Outer: 125, d1Outer: 25, n0: [1, 0, 0], n1: [1, 0, 0], ...over,
   })
   const draw = (p: FabPiece) => {
     const u = unrollPiece(p, { seam: 0, allowance: 0 })
     if (!u.ok) throw new Error()
-    return pieceDrawing(u.piece, p, 1)
+    return pieceDrawing(u.piece, p)
   }
 
   it('外径 125→25・長さ 260 の円すい部品（以前は 2 ページに分かれていた）は 1 ページに収まる', () => {
@@ -206,7 +206,7 @@ describe('A3 への入れ方', () => {
 })
 
 describe('型紙中央の表示', () => {
-  const named = fabr.unrolled.map((u, i) => pieceDrawing(u, fabr.fab.pieces[i], fabr.unrolled.length, 'RZ421'))
+  const named = fabr.unrolled.map((u, i) => pieceDrawing(u, fabr.fab.pieces[i], 'RZ421'))
 
   it('チャンバー名が全部品に入り、折れる継ぎ目の手前の部品にだけ折れ角が入る', () => {
     named.forEach((d, i) => {
@@ -248,7 +248,7 @@ describe('型紙中央の表示', () => {
   it('保存した名前を、輪郭の内側に薄い文字の透かしとして入れる。日本語は消し、空なら入れない', () => {
     const big = fabr.unrolled.reduce((a, u) => (u.bbox.maxX * u.bbox.maxY > a.bbox.maxX * a.bbox.maxY ? u : a))
     const i = fabr.unrolled.indexOf(big)
-    const wm = (mark: string) => pieceDrawing(big, fabr.fab.pieces[i], fabr.unrolled.length, '', mark).items.filter((it) => it.layer === 'watermark')
+    const wm = (mark: string) => pieceDrawing(big, fabr.fab.pieces[i], '', mark).items.filter((it) => it.layer === 'watermark')
     const items = wm('KX125 純正')
     expect(items.length).toBeGreaterThan(0)
     for (const it of items) {

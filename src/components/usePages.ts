@@ -28,7 +28,7 @@ export function usePages(fabrication: Fabrication | null): Page[] {
   const shade = useDesignStore((s) => s.design.print.watermarkShade)
   return useMemo(() => {
     if (!fabrication || fabrication.errors.length > 0) return []
-    const drawings = fabrication.unrolled.map((u, i) => pieceDrawing(u, fabrication.fab.pieces[i], fabrication.unrolled.length, name, watermark, typeof shade === 'number' ? shade : WM_SHADE))
+    const drawings = fabrication.unrolled.map((u, i) => pieceDrawing(u, fabrication.fab.pieces[i], name, watermark, typeof shade === 'number' ? shade : WM_SHADE))
     return layoutPages(drawings, { orientation, margin: MARGIN, overlap: OVERLAP })
   }, [fabrication, orientation, name, watermark, shade])
 }

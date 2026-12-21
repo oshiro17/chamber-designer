@@ -4,7 +4,7 @@ import type { Centerline } from '../geometry/centerline'
 import { computeFabrication, type Fabrication } from '../geometry/fabrication'
 import { computeProfile, type Profile, type ProfileResult } from '../geometry/profile'
 import { checkShape, type ShapeCheck } from '../geometry/shapeCheck'
-import { draftFold, foldsByIndex, useDesignStore } from './designStore'
+import { draftFold, foldsByIndex, pieceLabels, useDesignStore } from './designStore'
 
 export interface Derived {
   result: ProfileResult
@@ -54,8 +54,11 @@ export function useDerived(): Derived {
 export function useFabrication(derived: Derived, enabled: boolean): Fabrication | null {
   const { profile, axis } = derived
   const settings = useDesignStore((s) => s.design.fabrication)
+  const points = useDesignStore((s) => s.design.points)
+  const labelMap = useDesignStore((s) => s.design.labels)
+  const labels = useMemo(() => pieceLabels({ points, labels: labelMap }), [points, labelMap])
   return useMemo(
-    () => (enabled && profile && axis ? computeFabrication(profile.stations, axis, settings) : null),
-    [enabled, profile, axis, settings],
+    () => (enabled && profile && axis ? computeFabrication(profile.stations, axis, settings, labels) : null),
+    [enabled, profile, axis, settings, labels],
   )
 }

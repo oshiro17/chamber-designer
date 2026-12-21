@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { computeFabrication } from '../geometry/fabrication'
-import { foldParams } from '../geometry/fold'
+import { foldAngle, foldParams } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import { defaultDesign, newId, parseDesign } from './design'
-import { axisOf, designWithStations, useDesignStore, wireFolds, wireMirrored } from './designStore'
+import { axisOf, designWithStations, foldablePoints, pieceLabels, spreadFolds, startPartial, steepFolds, useDesignStore, wireFolds, wireMirrored, withWireFolds } from './designStore'
+import { foldFromParams } from '../geometry/fold'
+import type { Design } from './design'
 
 const S = () => useDesignStore.getState()
 const profile = () => {
@@ -226,6 +228,119 @@ describe('designWithStations', () => {
       return r.profile.volume
     }
     expect(vol(next)).toBeCloseTo(vol(d), 6)
+  })
+})
+
+describe('急な曲げを分ける', () => {
+  it('10° を超える曲げを、測定点を足して 10° 以下の曲げに分ける。出口の向きは変わらない', () => {
+    bend(4, 0, 35)
+    const before = S().design
+    expect(steepFolds(before)).toEqual([4])
+    const dirOut = (d: typeof before) => {
+      const r = computeProfile(d.points, { diameterKind: d.diameterKind, thickness: d.thickness })
+      if (!r.ok) throw new Error('invalid')
+      const ax = axisOf(d, r.profile.stations)
+      return ax.dirs[ax.dirs.length - 1]
+    }
+    const { design, stuck } = spreadFolds(before)
+    expect(stuck).toEqual([])
+    expect(steepFolds(design)).toEqual([])
+    expect(design.folds.length).toBeGreaterThanOrEqual(5)
+    const total = design.folds.reduce((a, f) => a + foldAngle(f), 0)
+    expect((total * 180) / Math.PI).toBeCloseTo(35, 6)
+    const [a, b] = [dirOut(before), dirOut(design)]
+    for (let k = 0; k < 3; k++) expect(b[k]).toBeCloseTo(a[k], 9)
+    // もとの測定点は残り、部品は 25mm 以上
+    for (const p of before.points) expect(design.points.some((q) => q.id === p.id)).toBe(true)
+    const st = computeProfile(design.points, { diameterKind: 'outer', thickness: 1 })
+    if (!st.ok) throw new Error('invalid')
+    const ss = st.profile.stations.map((x) => x.s)
+    for (let j = 0; j + 1 < ss.length; j++) expect(ss[j + 1] - ss[j]).toBeGreaterThanOrEqual(12.5)
+  })
+
+  it('ストアの操作で分けられ、10° 以下の曲げはそのまま', () => {
+    bend(4, 0, 35)
+    bend(6, 90, 8)
+    S().spreadSteepFolds()
+    expect(steepFolds(S().design)).toEqual([])
+    expect(S().design.folds.some((f) => Math.abs((foldAngle(f) * 180) / Math.PI - 8) < 1e-9)).toBe(true)
+  })
+})
+
+describe('部分編集', () => {
+  const fabOf = (d: Design) => {
+    const r = computeProfile(d.points, { diameterKind: d.diameterKind, thickness: d.thickness })
+    if (!r.ok) throw new Error('invalid')
+    return computeFabrication(r.profile.stations, axisOf(d, r.profile.stations), d.fabrication, pieceLabels(d))
+  }
+
+  it('選んだ部品だけを枝番付きで分け、範囲の内側だけ曲げられる', () => {
+    bend(3, 0, 8)
+    bend(6, 90, 9)
+    const base = { ...S().design, fabrication: { ...S().design.fabrication, pieceSeams: { 5: 90 } } }
+    const d = startPartial(base, 3, 4)!
+    const labels = pieceLabels(d)
+    expect(labels.slice(0, 3)).toEqual(['1', '2', '3'])
+    expect(labels.filter((l) => l.startsWith('4-')).length).toBeGreaterThan(1)
+    expect(labels).toContain('6')
+    expect(labels.at(-1)).toBe(String(base.points.length - 1))
+    // 溶接線の個別設定は、番号がずれても同じ部品に付いたまま
+    expect(d.fabrication.pieceSeams?.[labels.indexOf('6')]).toBe(90)
+    expect(Object.keys(d.fabrication.pieceSeams ?? {})).toHaveLength(1)
+    const ids = foldablePoints(d).map((i) => d.points[i].id)
+    expect(ids).not.toContain(base.points[3].id)
+    expect(ids).not.toContain(base.points[5].id)
+    expect(ids.length).toBeGreaterThan(0)
+  })
+
+  it('範囲の内側を曲げ直しても、選んでいない部品の型紙は変わらない', () => {
+    bend(3, 0, 8)
+    bend(6, 90, 9)
+    const base = S().design
+    const before = fabOf(base)
+    const d = startPartial(base, 3, 4)!
+    const inner = foldablePoints(d)
+    const folds = [...d.folds, ...inner.slice(0, 2).map((i, k) => foldFromParams(`x${k}`, d.points[i].id, 30 + 60 * k, 7))]
+    const after = fabOf({ ...d, folds })
+    expect(after.errors).toEqual([])
+    for (const [k, p] of before.fab.pieces.entries()) {
+      if (p.label === '4' || p.label === '5') continue
+      const q = after.fab.pieces.findIndex((x) => x.label === p.label)
+      expect(q).toBeGreaterThanOrEqual(0)
+      const o0 = before.unrolled[k].outline
+      const o1 = after.unrolled[q].outline
+      expect(o1.length).toBe(o0.length)
+      o0.forEach((pt, m) => {
+        expect(o1[m][0]).toBeCloseTo(pt[0], 6)
+        expect(o1[m][1]).toBeCloseTo(pt[1], 6)
+      })
+    }
+  })
+
+  it('写真から読んだ折れは範囲の内側だけを置き換え、範囲の外の折れは残す', () => {
+    bend(3, 0, 8)
+    bend(6, 90, 9)
+    const d = startPartial(S().design, 3, 4)!
+    const deg = d.points.map(() => 5)
+    const folds = withWireFolds(d, deg, false)
+    const outside = d.folds.map((f) => f.pointId)
+    for (const id of outside) expect(folds.some((f) => f.pointId === id)).toBe(true)
+    expect(folds.length).toBe(outside.length + foldablePoints(d).length)
+  })
+
+  it('部分編集中は寸法を変えられず、範囲の外の曲げは消せない', () => {
+    bend(3, 0, 8)
+    const d = startPartial(S().design, 3, 4)!
+    useDesignStore.setState({ design: d })
+    S().updatePoint(1, { diameter: 99 })
+    expect(S().design.points[1].diameter).toBe(d.points[1].diameter)
+    S().removeBend(d.folds[0].id)
+    expect(S().design.folds.length).toBe(1)
+    S().removeAllBends()
+    expect(S().design.folds.length).toBe(1)
+    S().endPartial()
+    expect(S().design.partial).toBeUndefined()
+    expect(pieceLabels(S().design)).toEqual(pieceLabels(d))
   })
 })
 

@@ -16,6 +16,8 @@ export interface Fold {
 }
 
 export const MAX_FOLD_DEG = 80
+/** 継ぎ目 1 か所の折れ角の目安 [deg]。これを超える曲げは、板を細かく分けて数か所に分けて折る */
+export const GENTLE_FOLD_DEG = 10
 const DEG = Math.PI / 180
 
 export const foldAngle = (f: Pick<Fold, 'a' | 'b'>): number => Math.hypot(f.a, f.b)
@@ -97,7 +99,8 @@ function rotationBetween(a: Vec3, b: Vec3, v: Vec3): Vec3 {
  * 区間ごとに 1 つの円すい台（円柱）部品を作る。継ぎ目の切断面は前後の軸の二等分面。
  * 部品の軸がそのまま設計の中心軸なので、設計形状とのずれは 0。
  */
-export function buildFoldPieces(stations: Station[], ax: FoldedAxis): FabResult {
+export function buildFoldPieces(stations: Station[], ax: FoldedAxis, labels: readonly string[] = []): FabResult {
+  const lab = (i: number) => labels[i] ?? String(i + 1)
   const { dirs } = ax
   const ref: Vec3 = Math.abs(dirs[0][1]) < 0.9 ? [0, 1, 0] : [0, 0, 1]
   let u = normalize(sub(ref, scale(dirs[0], dot(ref, dirs[0]))))
@@ -113,6 +116,9 @@ export function buildFoldPieces(stations: Station[], ax: FoldedAxis): FabResult 
     const s1 = stations[i + 1].s
     pieces.push({
       index: i,
+      label: lab(i),
+      prevLabel: i > 0 ? lab(i - 1) : undefined,
+      nextLabel: i < dirs.length - 1 ? lab(i + 1) : undefined,
       s0,
       s1,
       length: s1 - s0,

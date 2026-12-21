@@ -16,6 +16,10 @@ export interface Design {
   orient: { zDeg: number; xDeg: number }
   fabrication: FabricationSettings
   print: PrintSettings
+  /** 部品番号。キーは部品の始端の測定点の id。部分編集を始めたときに決め、ないときは入口から 1, 2, 3… */
+  labels?: Record<string, string>
+  /** 部分編集中なら、曲げ直す範囲の始端と終端の測定点の id。範囲の外の曲げと寸法は変えない */
+  partial?: { from: string; to: string }
 }
 
 let seq = 0
@@ -52,6 +56,20 @@ function fabricationOf(base: Design, raw: unknown): Design['fabrication'] {
   const pieceSeams: Record<string, number> = {}
   for (const [k, v] of Object.entries((f.pieceSeams ?? {}) as Record<string, unknown>)) if (isNum(v)) pieceSeams[k] = v
   return { seam: isNum(f.seam) ? f.seam : base.fabrication.seam, pieceSeams, allowance: 0 }
+}
+
+function labelsOf(raw: unknown, points: MeasurementPoint[]): Pick<Design, 'labels'> {
+  if (typeof raw !== 'object' || raw === null) return {}
+  const labels: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' && points.some((p) => p.id === k)) labels[k] = v
+  return { labels }
+}
+
+function partialOf(raw: unknown, points: MeasurementPoint[]): Pick<Design, 'partial'> {
+  const r = (raw ?? {}) as Record<string, unknown>
+  const i = points.findIndex((p) => p.id === r.from)
+  const j = points.findIndex((p) => p.id === r.to)
+  return i >= 0 && j > i ? { partial: { from: r.from as string, to: r.to as string } } : {}
 }
 
 /** 保存データを読み込む。型が合わない項目があれば理由付きで失敗させる */
@@ -94,6 +112,8 @@ export function parseDesign(raw: unknown): { ok: true; design: Design } | { ok: 
       orient: orientOf(d.orient),
       fabrication: fabricationOf(base, d.fabrication),
       print: { ...base.print, ...(d.print as object) },
+      ...labelsOf(d.labels, points),
+      ...partialOf(d.partial, points),
     },
   }
 }

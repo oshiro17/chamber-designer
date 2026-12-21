@@ -107,6 +107,15 @@ describe('refineForWire', () => {
     expect(r.stuck.length).toBeGreaterThan(0)
   })
 
+  it('折れ角の上限を渡すと、継ぎ目の折れ角がその角度以内になるまで区間を分ける', () => {
+    const loose = refineForWire(arc(300, 180), [0, 300, 600], 3, 25)!
+    expect(Math.max(...loose.fit.foldDeg.map(Math.abs))).toBeGreaterThan(10)
+    const r = refineForWire(arc(300, 180), [0, 300, 600], 3, 25, 0, 10)!
+    expect(r.stuckFold).toEqual([])
+    for (const d of r.fit.foldDeg) expect(Math.abs(d)).toBeLessThanOrEqual(10)
+    for (let j = 0; j + 1 < r.stationS.length; j++) expect(r.stationS[j + 1] - r.stationS[j]).toBeGreaterThanOrEqual(25)
+  })
+
   it('まっすぐなら測定点は足さない', () => {
     const r = refineForWire(
       [

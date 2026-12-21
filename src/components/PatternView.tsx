@@ -10,7 +10,7 @@ export function PatternView({ fabrication }: { fabrication: Fabrication | null }
   const svgs = useMemo(() => {
     if (!fabrication || fabrication.errors.length > 0) return []
     return fabrication.unrolled.map((u, i) => {
-      const d = pieceDrawing(u, fabrication.fab.pieces[i], fabrication.unrolled.length, name)
+      const d = pieceDrawing(u, fabrication.fab.pieces[i], name)
       const pad = 8
       const items = d.items.map((it) =>
         it.kind === 'text' ? { ...it, x: it.x + pad, y: it.y + pad } : { ...it, pts: it.pts.map(([x, y]) => [x + pad, y + pad] as [number, number]) },

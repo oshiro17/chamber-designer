@@ -177,21 +177,41 @@ export interface WireRefine {
   trace: Pt2[]
   /** ずれが残っているが、部品が短くなりすぎるため分けなかった区間の番号 */
   stuck: number[]
+  /** 折れ角が maxFoldDeg を超えたままの測定点の番号 */
+  stuckFold: number[]
 }
 
-/** 針金の線を smoothMm [mm] 幅でならしてから、ずれが tol [mm] を超える区間を二等分して測定点を足し、読み取り直すことを繰り返す。部品は minLen [mm] より短くしない */
-export function refineForWire(raw: readonly Pt2[], stationS: readonly number[], tol = 3, minLen = 25, smoothMm = 0, maxRounds = 12): WireRefine | null {
+/**
+ * 針金の線を smoothMm [mm] 幅でならしてから、ずれが tol [mm] を超える区間と、端の折れ角が maxFoldDeg を超える区間を
+ * 等分して測定点を足し、読み取り直すことを繰り返す。部品は minLen [mm] より短くしない
+ */
+export function refineForWire(
+  raw: readonly Pt2[],
+  stationS: readonly number[],
+  tol = 3,
+  minLen = 25,
+  smoothMm = 0,
+  maxFoldDeg = Infinity,
+  maxRounds = 16,
+): WireRefine | null {
   const trace = smoothMm > 0 ? smoothWire(raw, stationS[stationS.length - 1] - stationS[0], smoothMm) : [...raw]
   let s = [...stationS]
   let fit = fitWire(trace, s)
   if (!fit) return null
   for (let round = 0; round < maxRounds; round++) {
-    const split = fit.segDeviation.map((d, j) => d > tol && (s[j + 1] - s[j]) / 2 >= minLen)
-    if (!split.includes(true)) break
+    const f = fit.foldDeg
+    // 区間を何等分するか。折れ角が大きいほど細かく分ける（折れ角は両隣の部品の長さにほぼ比例する）。部品は minLen より短くしない
+    const parts = fit.segDeviation.map((d, j) => {
+      const fold = Math.max(Math.abs(f[j]), Math.abs(f[j + 1]))
+      let n = fold > maxFoldDeg ? Math.max(2, Math.ceil(fold / (maxFoldDeg * 0.9))) : d > tol ? 2 : 1
+      n = Math.min(n, Math.floor((s[j + 1] - s[j]) / minLen))
+      return n >= 2 ? n : 1
+    })
+    if (parts.every((n) => n === 1)) break
     const next: number[] = []
     for (let j = 0; j < s.length; j++) {
       next.push(s[j])
-      if (split[j]) next.push((s[j] + s[j + 1]) / 2)
+      for (let k = 1; k < (parts[j] ?? 1); k++) next.push(s[j] + ((s[j + 1] - s[j]) * k) / parts[j])
     }
     const nf = fitWire(trace, next)
     if (!nf) break
@@ -199,5 +219,6 @@ export function refineForWire(raw: readonly Pt2[], stationS: readonly number[], 
     fit = nf
   }
   const stuck = fit.segDeviation.map((d, j) => (d > tol ? j : -1)).filter((j) => j >= 0)
-  return { stationS: s, fit, trace, stuck }
+  const stuckFold = fit.foldDeg.map((d, j) => (Math.abs(d) > maxFoldDeg ? j : -1)).filter((j) => j >= 0)
+  return { stationS: s, fit, trace, stuck, stuckFold }
 }

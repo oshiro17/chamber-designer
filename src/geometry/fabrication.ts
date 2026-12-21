@@ -25,8 +25,8 @@ export interface Fabrication {
 export const SHORT_PIECE = 10
 
 /** 測定点の間ごとに 1 部品を作って展開する。部品の数は必ず「測定点の数 − 1」 */
-export function computeFabrication(stations: Station[], axis: FoldedAxis, settings: FabricationSettings): Fabrication {
-  const fab = buildFoldPieces(stations, axis)
+export function computeFabrication(stations: Station[], axis: FoldedAxis, settings: FabricationSettings, labels: readonly string[] = []): Fabrication {
+  const fab = buildFoldPieces(stations, axis, labels)
   const unrolled: UnrolledPiece[] = []
   const errors: string[] = []
   const warnings: string[] = []
@@ -34,7 +34,7 @@ export function computeFabrication(stations: Station[], axis: FoldedAxis, settin
     const r = unrollPiece(p, { seam: seamOf(settings, p.index), allowance: settings.allowance })
     if (r.ok) unrolled.push(r.piece)
     else errors.push(r.error)
-    if (p.length < SHORT_PIECE) warnings.push(`部品 ${p.index + 1} の軸長が ${p.length.toFixed(1)}mm と短く、切断・溶接が難しい可能性があります`)
+    if (p.length < SHORT_PIECE) warnings.push(`部品 ${p.label} の軸長が ${p.length.toFixed(1)}mm と短く、切断・溶接が難しい可能性があります`)
   }
   const mismatch: number[] = []
   if (errors.length === 0) {

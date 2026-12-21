@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
-import { MAX_FOLD_DEG } from '../geometry/fold'
+import { GENTLE_FOLD_DEG, MAX_FOLD_DEG } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { darkness, detectWire, snapTrace, type Gray } from '../geometry/wireSnap'
 import { refineForWire, type Pt2, type WireRefine } from '../geometry/wireTrace'
 import type { Design } from '../store/design'
-import { designWithStations, foldablePoints, foldsProblem, useDesignStore, wireFolds, wireMirrored, type WireTrace } from '../store/designStore'
+import { designWithStations, foldablePoints, foldsProblem, partialRange, useDesignStore, wireMirrored, withWireFolds, type WireTrace } from '../store/designStore'
 import { useDerived } from '../store/derived'
 
 const MIN_PIECE = 25
@@ -65,8 +65,15 @@ function useDark(url: string | undefined): DarkMap | null | undefined {
 }
 
 interface WireResult {
+  /** 読み取った範囲（部分編集中は曲げ直す範囲だけ）の結果。番号は範囲の始端が 0 */
   refine: WireRefine
   next: Design
+  /** refine の番号 0 が、next の何番目の測定点か */
+  offset: number
+  /** next の測定点ごとの位置 [mm] と折れ角 [deg] */
+  stationS: number[]
+  foldDeg: number[]
+  /** 範囲の測定点ごとの外径 [mm] */
   outer: number[]
   /** 線がかすれて見つけにくかった位置（写真の座標） */
   weak: Pt2[]
@@ -97,14 +104,22 @@ function useWireRefine(): WireResult | null {
   return useMemo(() => {
     const trace = mode === 'auto' ? autoTrace : (snapped?.trace ?? points)
     if (!trace || !profile || trace.length < 2) return null
-    const refine = refineForWire(trace, profile.stations.map((st) => st.s), 3, MIN_PIECE, SMOOTH_MM)
+    // 部分編集中は、写真の針金を曲げ直す範囲だけの形として読み取り、範囲の外の測定点はそのまま残す
+    const S = profile.stations.map((st) => st.s)
+    const [a, b] = partialRange(design) ?? [0, S.length - 1]
+    const refine = refineForWire(trace, S.slice(a, b + 1).map((s) => s - S[a]), 3, MIN_PIECE, SMOOTH_MM, GENTLE_FOLD_DEG)
     if (!refine) return null
-    const next = designWithStations(design, refine.stationS)
+    const stationS = [...S.slice(0, a), ...refine.stationS.map((s) => s + S[a]), ...S.slice(b + 1)]
+    const foldDeg = stationS.map((_, i) => (i > a && i < a + refine.stationS.length - 1 ? refine.fit.foldDeg[i - a] : 0))
+    const next = designWithStations(design, stationS)
     const pr = computeProfile(next.points, { diameterKind: next.diameterKind, thickness: next.thickness })
     return {
       refine,
       next,
-      outer: pr.ok ? pr.profile.stations.map((st) => st.outer) : [],
+      offset: a,
+      stationS,
+      foldDeg,
+      outer: pr.ok ? pr.profile.stations.slice(a, a + refine.stationS.length).map((st) => st.outer) : [],
       weak: mode === 'tap' ? (snapped?.weak ?? []) : [],
       pending: mode === 'tap' && snap && !snapped,
     }
@@ -136,6 +151,7 @@ export function WirePhotoView() {
   const wire = useDesignStore((s) => s.wire)
   const addWirePoint = useDesignStore((s) => s.addWirePoint)
   const result = useWireRefine()
+  const partial = useDesignStore((s) => !!s.design.partial)
   const svgRef = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
 
@@ -235,11 +251,11 @@ export function WirePhotoView() {
         {fit &&
           v.map((q, i) => (
             <text key={i} x={q[0] + r} y={q[1] - r} fontSize={r * 2.5} fill="#ef4444" stroke="#fff" strokeWidth={r * 0.4} paintOrder="stroke">
-              {i + 1}
+              {i + 1 + (result?.offset ?? 0)}
             </text>
           ))}
-        {n >= 2 && endLabel(v[0], v[1], outer[0], '入口', '#16a34a')}
-        {n >= 2 && endLabel(v[n - 1], v[n - 2], outer[n - 1], '出口', '#ea580c')}
+        {n >= 2 && endLabel(v[0], v[1], outer[0], partial ? '始め' : '入口', '#16a34a')}
+        {n >= 2 && endLabel(v[n - 1], v[n - 2], outer[n - 1], partial ? '終わり' : '出口', '#ea580c')}
       </svg>
     </div>
   )
@@ -270,6 +286,7 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
       <fieldset className="group">
         <legend>針金の写真から読み取る</legend>
         <p>床に置いた針金を真上から撮った写真をなぞって、各測定点の曲げを求めます。入口と出口が針金の両端に来るように縮尺を決めます。</p>
+        {design.partial && <p className="mt-1">部分編集中は、曲げ直す範囲だけの針金を撮ってください。範囲の始めと終わりが針金の両端に来るように縮尺を決め、範囲の内側の曲げだけを置き換えます。</p>}
         <input
           ref={fileRef}
           type="file"
@@ -294,11 +311,12 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
   const fit = result?.refine.fit
   const next = result?.next ?? design
   const mirrored = wireMirrored(wire)
-  const problem = fit ? foldsProblem(next, wireFolds(next, fit.foldDeg, mirrored)) : null
-  const sOf = (i: number) => result?.refine.stationS[i] ?? NaN
+  const problem = result ? foldsProblem(next, withWireFolds(next, result.foldDeg, mirrored)) : null
+  const sOf = (i: number) => result?.stationS[i] ?? NaN
+  const off = result?.offset ?? 0
   const oldIds = new Set(design.points.map((p) => p.id))
   const added = next.points.length - design.points.length
-  const rows = fit ? foldablePoints(next).map((i) => ({ i, deg: mirrored ? -fit.foldDeg[i] : fit.foldDeg[i], isNew: !oldIds.has(next.points[i].id) })) : []
+  const rows = result ? foldablePoints(next).map((i) => ({ i, deg: mirrored ? -result.foldDeg[i] : result.foldDeg[i], isNew: !oldIds.has(next.points[i].id) })) : []
   const stuck = result ? result.refine.stuck.map((j) => ({ j, d: fit!.segDeviation[j] })) : []
 
   return (
@@ -373,7 +391,7 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
       {fit && (
         <>
           <p className="mt-2">縮尺 {fit.mmPerPx.toFixed(3)} mm/px（入口と出口を針金の両端に合わせています）</p>
-          {added > 0 && <p className="mt-1">針金とのずれが 3mm 以内になるように、測定点を {added} 点足します（表の「追加」）。直径は前後の点から補うので、形と容積は変わりません。</p>}
+          {added > 0 && <p className="mt-1">針金とのずれが 3mm 以内、継ぎ目の折れ角が {GENTLE_FOLD_DEG}° 以内になるように、測定点を {added} 点足します（表の「追加」）。直径は前後の点から補うので、形と容積は変わりません。</p>}
           <div className="sunken mt-1 overflow-x-auto">
             <table className="grid">
               <thead>
@@ -399,9 +417,14 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
               </tbody>
             </table>
           </div>
+          {(result?.refine.stuckFold ?? []).map((j) => (
+            <p key={`f${j}`} className="warn mt-1">
+              △ No.{j + 1 + off} の折れ角が {Math.abs(fit!.foldDeg[j]).toFixed(1)}° あり、{GENTLE_FOLD_DEG}° を超えています。これ以上分けると部品が {MIN_PIECE}mm より短くなるため、分けていません。
+            </p>
+          ))}
           {stuck.map(({ j, d }) => (
             <p key={j} className="warn mt-1">
-              △ No.{j + 1}〜No.{j + 2} の間で針金とのずれが最大 {d.toFixed(0)}mm 残っています。これ以上分けると部品が {MIN_PIECE}mm より短くなるため、分けていません。
+              △ No.{j + 1 + off}〜No.{j + 2 + off} の間で針金とのずれが最大 {d.toFixed(0)}mm 残っています。これ以上分けると部品が {MIN_PIECE}mm より短くなるため、分けていません。
             </p>
           ))}
           {result && result.weak.length > 0 && (
@@ -412,7 +435,7 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
       )}
 
       <div className="mt-2 flex gap-2">
-        <button className="btn primary" disabled={!fit || !!problem || !!result?.pending || (wire.mode === 'auto' && !wire.autoOk)} onClick={() => result && applyWire(result.refine.stationS, result.refine.fit.foldDeg)}>
+        <button className="btn primary" disabled={!fit || !!problem || !!result?.pending || (wire.mode === 'auto' && !wire.autoOk)} onClick={() => result && applyWire(result.stationS, result.foldDeg)}>
           曲げに反映
         </button>
         <button
