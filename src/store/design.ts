@@ -33,7 +33,7 @@ export function defaultDesign(): Design {
     folds: [],
     orient: { zDeg: 0, xDeg: 0 },
     fabrication: { seam: 180, pieceSeams: {}, allowance: 0 },
-    print: { orientation: 'landscape', margin: 10, overlap: 15 },
+    print: { orientation: 'landscape', margin: 30, overlap: 0 },
   }
 }
 

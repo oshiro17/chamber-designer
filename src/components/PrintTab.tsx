@@ -5,7 +5,6 @@ import { pagesToPdf } from '../output/pdf'
 import { pageToSvg } from '../output/svg'
 import { useDesignStore } from '../store/designStore'
 import { downloadBlob } from '../store/persist'
-import { NumberField } from './NumberField'
 
 export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | null; pages: Page[] }) {
   const print = useDesignStore((s) => s.design.print)
@@ -26,12 +25,6 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
               <input type="radio" checked={print.orientation === 'portrait'} onChange={() => setPrint({ orientation: 'portrait' })} /> 縦
             </label>
           </div>
-          <label className="flex items-center gap-1">
-            余白 <NumberField value={print.margin} min={3} onChange={(v) => setPrint({ margin: Math.min(Math.max(v, 3), 40) })} className="w-16" label="余白" /> mm
-          </label>
-          <label className="flex items-center gap-1">
-            ページの重なり <NumberField value={print.overlap} min={5} onChange={(v) => setPrint({ overlap: Math.min(Math.max(v, 5), 60) })} className="w-16" label="重なり" /> mm
-          </label>
         </div>
       </fieldset>
 
