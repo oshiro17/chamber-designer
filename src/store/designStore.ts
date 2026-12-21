@@ -108,6 +108,10 @@ interface State {
   setJointFold: (i: number, phiDeg: number, thetaDeg: number) => void
   /** 今の形を部分編集の差分の基準にする */
   setBase: () => void
+  /** 部品 k（0 始まり）の長さ・両端の直径・両端の折れ・溶接位置を基準の形に戻す */
+  revertPiece: (k: number) => void
+  /** 形を基準の形に戻す */
+  revertAll: () => void
   fit: (dir?: ViewDir) => void
   playAssemble: () => void
   say: (text: string) => void
@@ -632,6 +636,31 @@ export const useDesignStore = create<State>((set, get) => {
       // 自動で分けた曲げの印は外し、この継ぎ目だけの折れにする
       const folds = thetaDeg > 1e-9 ? [...rest, foldFromParams(newId('f'), id, phiDeg, thetaDeg)] : rest
       applyShape({ ...d, folds })
+    },
+    revertPiece: (k) => {
+      const d = get().design
+      const base = d.base
+      const b = base ? base.points.findIndex((p, j) => p.id === d.points[k]?.id && base.points[j + 1]?.id === d.points[k + 1]?.id) : -1
+      if (!base || b < 0) {
+        set({ message: '基準の形にない部品なので戻せません。「すべて戻す」を使ってください' })
+        return
+      }
+      const ends = new Set([d.points[k].id, d.points[k + 1].id])
+      const points = d.points.map((p, i) =>
+        i === k ? { ...p, diameter: base.points[b].diameter } : i === k + 1 ? { ...p, distance: base.points[b + 1].distance, diameter: base.points[b + 1].diameter } : p,
+      )
+      const folds = [...d.folds.filter((f) => !ends.has(f.pointId)), ...base.folds.filter((f) => ends.has(f.pointId))]
+      const pieceSeams = { ...d.fabrication.pieceSeams }
+      const baseSeam = base.fabrication.pieceSeams?.[b]
+      if (baseSeam === undefined) delete pieceSeams[k]
+      else pieceSeams[k] = baseSeam
+      applyShape({ ...d, points, folds, fabrication: { ...d.fabrication, pieceSeams } })
+    },
+    revertAll: () => {
+      const d = get().design
+      if (!d.base) return
+      const { points, folds, diameterKind, thickness, fabrication } = d.base
+      set({ design: { ...d, points, folds, diameterKind, thickness, fabrication }, message: '基準の形に戻しました' })
     },
     setBase: () => {
       const d = get().design

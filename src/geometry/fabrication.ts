@@ -13,6 +13,14 @@ export interface FabricationSettings {
   gentleDeg?: number
 }
 
+/** 溶接線の向きの選択肢 [deg] */
+export const SEAM_DIRS = [
+  { deg: 0, label: '上' },
+  { deg: 90, label: '手前' },
+  { deg: 180, label: '下' },
+  { deg: 270, label: '奥' },
+]
+
 export const gentleOf = (settings: FabricationSettings): number => settings.gentleDeg ?? GENTLE_FOLD_DEG
 
 export const seamOf = (settings: FabricationSettings, index: number): number => settings.pieceSeams?.[index] ?? settings.seam

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useDesignStore } from '../store/designStore'
 import { copyName, deleteSaved, listSaved, saveNamed, type SavedDesign } from '../store/library'
+import { current, overwrite, SAVE_FAILED, saveCurrent } from '../store/saveCurrent'
 
 /** ヘッダー右の［保存］［開く］。開くと保存した設計の一覧を出す */
 export function Library() {
@@ -31,59 +32,23 @@ export function Library() {
     setOpen(false)
   }
 
-  /** いま開いている保存ファイル。一度も保存していなければ undefined */
-  const current = () => {
-    const id = useDesignStore.getState().savedId
-    return id ? listSaved().find((e) => e.id === id) : undefined
-  }
-
-  /** 名前（ヘッダーの名前欄）を前回の保存から変えていれば、その新しい名前。変えていなければ undefined */
-  const renamedTo = (entry: SavedDesign): string | undefined => {
-    const name = useDesignStore.getState().design.name.trim()
-    return name && name !== entry.design.name.trim() && name !== entry.name ? name : undefined
-  }
-
-  /**
-   * 開いている保存ファイルを今の内容で保存する。名前を変えていれば新しいファイルとして保存し、以降はそちらを開いている扱いにする。
-   * 変更がなければ何もしない。保存したら保存先の名前を返す
-   */
-  const overwrite = (entry: SavedDesign): string | false => {
-    const design = useDesignStore.getState().design
-    const renamed = renamedTo(entry)
-    if (renamed) {
-      if (listSaved().some((e) => e.name === renamed && e.id !== entry.id) && !window.confirm(`「${renamed}」は保存済みです。上書きしますか？`)) return false
-      setSavedId(saveNamed(renamed, design).id)
-      return renamed
-    }
-    if (JSON.stringify(design) === JSON.stringify(entry.design)) return false
-    saveNamed(entry.name, design)
-    return entry.name
-  }
 
   /** 保存したことがあれば上書きし、なければ名前を聞いて保存する。copyOf を渡すと、その設計をコピーとして保存する */
   const save = (copyOf?: SavedDesign) => {
-    const cur = copyOf ? undefined : current()
-    if (cur) {
-      try {
-        const to = overwrite(cur)
-        say(to && to !== cur.name ? `「${to}」として新しく保存しました` : `「${cur.name}」に上書き保存しました`)
-        if (open) setList(listSaved())
-      } catch {
-        say('保存できませんでした（ブラウザの保存容量が足りないか、プライベートブラウズの可能性があります）')
-      }
+    if (!copyOf) {
+      saveCurrent()
+      if (open) setList(listSaved())
       return
     }
-    const suggested = copyOf ? copyName(copyOf.name) : useDesignStore.getState().design.name
-    const name = window.prompt(copyOf ? `「${copyOf.name}」のコピーの名前` : '保存する名前（例: RZ421）', suggested)?.trim()
+    const name = window.prompt(`「${copyOf.name}」のコピーの名前`, copyName(copyOf.name))?.trim()
     if (!name) return
     if (listSaved().some((e) => e.name === name) && !window.confirm(`「${name}」は保存済みです。上書きしますか？`)) return
     try {
-      const entry = saveNamed(name, copyOf ? copyOf.design : useDesignStore.getState().design)
-      if (!copyOf) setSavedId(entry.id)
-      say(copyOf ? `「${name}」としてコピーしました` : `「${name}」を保存しました`)
+      saveNamed(name, copyOf.design)
+      say(`「${name}」としてコピーしました`)
       if (open) setList(listSaved())
     } catch {
-      say('保存できませんでした（ブラウザの保存容量が足りないか、プライベートブラウズの可能性があります）')
+      say(SAVE_FAILED)
     }
   }
 

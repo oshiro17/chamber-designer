@@ -1,13 +1,6 @@
-import { SHORT_PIECE, seamOf, type Fabrication } from '../geometry/fabrication'
+import { SEAM_DIRS, SHORT_PIECE, seamOf, type Fabrication } from '../geometry/fabrication'
 import { useDesignStore } from '../store/designStore'
 import { NumberField } from './NumberField'
-
-const SEAM_DIRS = [
-  { deg: 0, label: '上' },
-  { deg: 90, label: '手前' },
-  { deg: 180, label: '下' },
-  { deg: 270, label: '奥' },
-]
 
 export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabrication | null; view: 'pattern' | '3d'; onView: (v: 'pattern' | '3d') => void }) {
   const settings = useDesignStore((s) => s.design.fabrication)

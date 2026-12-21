@@ -362,6 +362,27 @@ describe('部分編集', () => {
     expect(changedPieces(d.base!, shapeFabrication(d.base!)!, d, shapeFabrication(d)!)).toEqual([])
   })
 
+  it('部品を戻すと、その部品の型紙が基準と同じになる', () => {
+    const len = S().design.points[3].distance
+    expect(diffAfter(() => S().setPieceLength(2, len + 20))).toEqual([2])
+    expect(diffAfter(() => S().revertPiece(2))).toEqual([])
+    expect(S().design.points[3].distance).toBe(len)
+  })
+
+  it('角度を戻すと、継ぎ目の前後の部品が基準と同じになる', () => {
+    expect(diffAfter(() => S().setJointFold(3, 0, 20))).toEqual([2, 3])
+    expect(diffAfter(() => S().revertPiece(2))).toEqual([])
+  })
+
+  it('すべて戻すと、基準の形に戻る', () => {
+    diffAfter(() => {
+      S().setPieceLength(2, 99)
+      S().setPointDiameter(4, S().design.points[4].diameter + 6)
+    })
+    expect(diffAfter(() => S().revertAll())).toEqual([])
+    expect(S().design.points).toEqual(S().design.base!.points)
+  })
+
   it('基準は保存データに残る', () => {
     S().setTab('part')
     const r = parseDesign(JSON.parse(JSON.stringify(S().design)))
