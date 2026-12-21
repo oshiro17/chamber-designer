@@ -25,44 +25,6 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
 
   return (
     <div className="flex flex-col gap-3">
-      {labels.length > 0 && (
-        <fieldset className="group">
-          <legend>印刷する部品</legend>
-          <div className="flex flex-col gap-1">
-            <label className="flex items-center gap-1">
-              <input type="radio" checked={scope === 'all'} onChange={() => setPrint({ scope: 'all' })} /> 全体（{labels.length} 部品）
-            </label>
-            {edited && (
-              <label className="flex items-center gap-1">
-                <input type="radio" checked={scope === 'edited'} onChange={() => setPrint({ scope: 'edited' })} /> 編集した部品だけ（{labels[edited[0]]}〜{labels[edited[1] - 1]}）
-              </label>
-            )}
-            <label className="flex items-center gap-1">
-              <input type="radio" checked={scope === 'pick'} onChange={() => pickIds([...picked])} /> 選んだ部品だけ
-            </label>
-          </div>
-          {scope === 'pick' && (
-            <>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {labels.map((l, k) => (
-                  <button key={k} className={`btn !min-h-8 !px-2 ${picked.has(k) ? 'on' : ''}`} onClick={() => toggle(k)}>
-                    {l}
-                  </button>
-                ))}
-              </div>
-              <div className="mt-1 flex gap-2">
-                <button className="btn !min-h-8" onClick={() => pickIds(labels.map((_, k) => k))}>
-                  すべて選ぶ
-                </button>
-                <button className="btn !min-h-8" onClick={() => pickIds([])}>
-                  すべて外す
-                </button>
-              </div>
-              {picked.size === 0 && <p className="warn mt-1">印刷する部品を選んでください。</p>}
-            </>
-          )}
-        </fieldset>
-      )}
       <fieldset className="group">
         <legend>用紙（A3）</legend>
         <div className="flex flex-col gap-2">
@@ -94,6 +56,33 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
         </div>
       </fieldset>
 
+      {labels.length > 0 && (
+        <fieldset className="group">
+          <legend>印刷する部品（チェックを外した部品は印刷しません）</legend>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {labels.map((l, k) => (
+              <label key={k} className="flex min-h-8 items-center gap-1">
+                <input type="checkbox" checked={picked.has(k)} onChange={() => toggle(k)} /> {l}
+              </label>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button className="btn !min-h-8" disabled={scope === 'all'} onClick={() => setPrint({ scope: 'all' })}>
+              すべてチェック
+            </button>
+            {edited && (
+              <button className="btn !min-h-8" disabled={scope === 'edited'} onClick={() => setPrint({ scope: 'edited' })}>
+                編集した部品だけ（{labels[edited[0]]}〜{labels[edited[1] - 1]}）
+              </button>
+            )}
+            <button className="btn !min-h-8" disabled={picked.size === 0} onClick={() => pickIds([])}>
+              すべて外す
+            </button>
+          </div>
+          {picked.size === 0 && <p className="warn mt-1">印刷する部品にチェックを入れてください。</p>}
+        </fieldset>
+      )}
+
       <button
         className="btn primary self-start"
         disabled={!ready || busy}
@@ -106,9 +95,9 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
           }
         }}
       >
-        {busy ? '作成中…' : `A3 実寸 PDF を保存（${pages.length} ページ）`}
+        {busy ? '作成中…' : `A3 実寸 PDF を保存（${picked.size} 部品・${pages.length} ページ）`}
       </button>
-      {!ready && <p className="warn">展開図を作成できないため出力できません。展開図タブを確認してください。</p>}
+      {!ready && picked.size > 0 && <p className="warn">展開図を作成できないため出力できません。展開図タブを確認してください。</p>}
     </div>
   )
 }
