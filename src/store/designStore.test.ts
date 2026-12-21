@@ -383,6 +383,22 @@ describe('部分編集', () => {
     expect(S().design.points).toEqual(S().design.base!.points)
   })
 
+  it('＋で部品を真ん中で 2 つに分けると、分けた部品だけが変わり、形と他の部品の型紙は変わらない', () => {
+    const n = S().design.points.length
+    const len = S().design.points[3].distance
+    expect(diffAfter(() => S().splitPiece(2))).toEqual([2, 3])
+    expect(S().design.points).toHaveLength(n + 1)
+    expect(S().design.points[3].distance).toBeCloseTo(len / 2, 9)
+    expect(S().design.points[4].distance).toBeCloseTo(len / 2, 9)
+  })
+
+  it('短すぎる部品は分けない', () => {
+    S().setPieceLength(2, 10)
+    const n = S().design.points.length
+    S().splitPiece(2)
+    expect(S().design.points).toHaveLength(n)
+  })
+
   it('基準は保存データに残る', () => {
     S().setTab('part')
     const r = parseDesign(JSON.parse(JSON.stringify(S().design)))

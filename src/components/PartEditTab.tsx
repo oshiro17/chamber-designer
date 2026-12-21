@@ -15,7 +15,7 @@ const round = (v: number, d = 6) => Math.round(v * 10 ** d) / 10 ** d
 /** 部品ごとの長さ・直径・次の部品との角度を表で直し、基準から型紙が変わった部品だけを印刷する */
 export function PartEditTab({ changed, pages }: { changed: number[] | null; pages: Page[] }) {
   const design = useDesignStore((s) => s.design)
-  const { setPieceLength, setPointDiameter, setJointFold, setBase, setFabrication, revertPiece, revertAll } = useDesignStore.getState()
+  const { setPieceLength, setPointDiameter, setJointFold, setBase, setFabrication, revertPiece, revertAll, splitPiece } = useDesignStore.getState()
   const { profile } = useDerived()
   const [busy, setBusy] = useState(false)
   if (!profile) return <p>寸法にエラーがあるため部分編集できません。寸法タブを確認してください。</p>
@@ -54,6 +54,7 @@ export function PartEditTab({ changed, pages }: { changed: number[] | null; page
               <th>方向°</th>
               <th>溶接位置</th>
               <th>差分</th>
+              <th>区切り</th>
             </tr>
           </thead>
           <tbody>
@@ -101,6 +102,11 @@ export function PartEditTab({ changed, pages }: { changed: number[] | null; page
                         </button>
                       </>
                     )}
+                  </td>
+                  <td className="text-center">
+                    <button className="btn !min-h-7 !px-2" aria-label={`部品 ${l} を 2 つに分ける`} title="この部品を真ん中で 2 つに分ける" onClick={() => splitPiece(k)}>
+                      ＋
+                    </button>
                   </td>
                 </tr>
               )

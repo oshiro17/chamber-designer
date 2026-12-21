@@ -112,6 +112,8 @@ interface State {
   revertPiece: (k: number) => void
   /** 形を基準の形に戻す */
   revertAll: () => void
+  /** 部品 k（0 始まり）を真ん中で 2 つに分ける。形は変わらない */
+  splitPiece: (k: number) => void
   fit: (dir?: ViewDir) => void
   playAssemble: () => void
   say: (text: string) => void
@@ -655,6 +657,17 @@ export const useDesignStore = create<State>((set, get) => {
       if (baseSeam === undefined) delete pieceSeams[k]
       else pieceSeams[k] = baseSeam
       applyShape({ ...d, points, folds, fabrication: { ...d.fabrication, pieceSeams } })
+    },
+    splitPiece: (k) => {
+      const d = get().design
+      const len = d.points[k + 1]?.distance
+      if (!(len >= 2 * MIN_PIECE_LEN)) {
+        set({ message: `部品が ${2 * MIN_PIECE_LEN}mm より短いため、これ以上分けられません（部品は最短 ${MIN_PIECE_LEN}mm）` })
+        return
+      }
+      const label = pieceLabels(d)[k]
+      get().insertAfter(k)
+      set({ message: `部品 ${label} を真ん中で 2 つに分けました` })
     },
     revertAll: () => {
       const d = get().design
