@@ -103,6 +103,26 @@ describe('用紙ぎりぎりの部品', () => {
     const pages = layoutPages([pieceDrawing(u.piece, p, 1)], land)
     expect(pages).toHaveLength(1)
   })
+
+  it('余白 30mm では入らない部品は、そのページだけ余白を詰めて 1 ページに収める（下限 5mm）', () => {
+    const r = 390 / (2 * Math.PI)
+    const p: FabPiece = {
+      index: 0, s0: 0, s1: 80, length: 80, start: [0, 0, 0], dir: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1],
+      r0: r, r1: r, d0Outer: 2 * r + 1, d1Outer: 2 * r + 1, n0: [1, 0, 0], n1: [1, 0, 0],
+    }
+    const u = unrollPiece(p, { seam: 180, allowance: 0 })
+    if (!u.ok) throw new Error()
+    const d = pieceDrawing(u.piece, p, 1)
+    const pages = layoutPages([d], { orientation: 'landscape', margin: 30, overlap: 0 })
+    expect(pages).toHaveLength(1)
+    const xs = pages[0].items.flatMap((it) => (it.kind === 'line' && it.layer === 'cut' ? it.pts.map((q) => q[0]) : []))
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(5 - 1e-6)
+    expect(Math.max(...xs)).toBeLessThanOrEqual(420 - 5 + 1e-6)
+    // 余白 30mm でも入る部品は、これまでどおり 30mm の内側に置く
+    const small = layoutPages([drawings[0]], { orientation: 'landscape', margin: 30, overlap: 0 })
+    const sx = small[0].items.flatMap((it) => (it.kind === 'line' && it.layer === 'cut' ? it.pts.map((q) => q[0]) : []))
+    expect(Math.min(...sx)).toBeGreaterThanOrEqual(30)
+  })
 })
 
 describe('pieceDrawing', () => {

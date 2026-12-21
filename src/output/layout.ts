@@ -377,6 +377,8 @@ interface Block extends Drawing {
 }
 
 const MIN_PAD = 1
+/** 1 ページに収めるために詰めてよい余白の下限 [mm]。プリンターが印刷できない端の幅より広くする */
+const MIN_MARGIN = 5
 
 /**
  * 長さ total を n 等分し、各ページに載せる範囲 [a, b] を返す。隣のページとは overlap だけ重ねる。
@@ -394,7 +396,8 @@ function evenWindows(total: number, size: number, overlap: number): [number, num
  * 1. 下の帯（ページ情報と物差し）にかからずに入る部品は、棚詰めでまとめる（入らなければ回転も試す）
  * 2. 下の帯に重なれば入る部品は、1 ページに 1 部品で置く
  * 3. 指定の向きで入らなければ、そのページだけ縦横を入れ替えて 1 ページに収める
- * 4. それでも入らない部品は、ページ数で均等に分けて重なり幅を付け、重なり部分に合わせマーク（+）を置く
+ * 4. それでも入らなければ、そのページだけ余白を MIN_MARGIN まで詰めて 1 ページに収める
+ * 5. それでも入らない部品は、ページ数で均等に分けて重なり幅を付け、重なり部分に合わせマーク（+）を置く
  */
 export function layoutPages(drawings: Drawing[], s: PrintSettings): Page[] {
   const { width, height } = pageSize(s)
@@ -404,13 +407,13 @@ export function layoutPages(drawings: Drawing[], s: PrintSettings): Page[] {
   const m = s.margin
   const alt: PrintSettings = { ...s, orientation: s.orientation === 'landscape' ? 'portrait' : 'landscape' }
   const altSize = pageSize(alt)
-  const pages: { items: DrawItem[]; title: string; turned?: boolean }[] = []
+  const pages: { items: DrawItem[]; title: string; turned?: boolean; margin?: number }[] = []
   const fits: Block[] = []
   const big: Block[] = []
-  const single = (b: Drawing, i: number, pw: number, ph: number, turned: boolean) => {
-    const w = pw - 2 * m
-    const h = ph - 2 * m
-    pages.push({ items: translate(b.items, m + (w - b.w) / 2, m + (h - b.h) / 2), title: `PART ${i + 1}`, turned })
+  const single = (b: Drawing, i: number, pw: number, ph: number, turned: boolean, mm = m) => {
+    const w = pw - 2 * mm
+    const h = ph - 2 * mm
+    pages.push({ items: translate(b.items, mm + (w - b.w) / 2, mm + (h - b.h) / 2), title: `PART ${i + 1}`, turned, margin: mm })
   }
   drawings.forEach((d0, i) => {
     const a = fitAngle(d0, W, H)
@@ -427,6 +430,13 @@ export function layoutPages(drawings: Drawing[], s: PrintSettings): Page[] {
     if (c) {
       single(c, i, altSize.width, altSize.height, true)
       return
+    }
+    // 余白を 1mm ずつ詰めて、入る中で最も広い余白を使う
+    for (let mm = Math.floor(m) - 1; mm >= MIN_MARGIN; mm--) {
+      const d = fitAngle(d0, width - 2 * mm, height - 2 * mm, 0)
+      if (d) return single(d, i, width, height, false, mm)
+      const e = fitAngle(d0, altSize.width - 2 * mm, altSize.height - 2 * mm, 0)
+      if (e) return single(e, i, altSize.width, altSize.height, true, mm)
     }
     // 均等分割のページ数が最も少ない向きを選ぶ
     let best: Drawing = d0
@@ -530,7 +540,7 @@ export function layoutPages(drawings: Drawing[], s: PrintSettings): Page[] {
       width: sz.width,
       height: sz.height,
       title: p.title,
-      items: [...p.items, ...footer(sz.width, sz.height, s.margin, `${p.title}   page ${i + 1}/${pages.length}   A3 ${o}`)],
+      items: [...p.items, ...footer(sz.width, sz.height, p.margin ?? s.margin, `${p.title}   page ${i + 1}/${pages.length}   A3 ${o}`)],
     }
   })
 }
