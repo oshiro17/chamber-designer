@@ -1,22 +1,19 @@
 import { useMemo, useState } from 'react'
 import type { Fabrication } from '../geometry/fabrication'
-import { WM_SHADE, type Page } from '../output/layout'
+import type { Page } from '../output/layout'
 import { pagesToPdf } from '../output/pdf'
 import { pageToSvg } from '../output/svg'
-import { editedRange, pieceLabels, useDesignStore } from '../store/designStore'
+import { pieceLabels, useDesignStore } from '../store/designStore'
 import { downloadBlob } from '../store/persist'
-import { printPieces, printScope, useSavedName, useWatermark } from './usePages'
+import { printPieces, printScope, useSavedName } from './usePages'
 
 export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | null; pages: Page[] }) {
   const print = useDesignStore((s) => s.design.print)
   const setPrint = useDesignStore((s) => s.setPrint)
-  const watermark = useWatermark()
   const savedName = useSavedName()
-  const shade = typeof print.watermarkShade === 'number' ? print.watermarkShade : WM_SHADE
   const [busy, setBusy] = useState(false)
   const ready = !!fabrication && fabrication.errors.length === 0 && pages.length > 0
   const design = useDesignStore((s) => s.design)
-  const edited = editedRange(design)
   const labels = pieceLabels(design)
   const scope = printScope(design)
   const picked = new Set(printPieces(design) ?? labels.map((_, k) => k))
@@ -36,22 +33,9 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
               <input type="radio" checked={print.orientation === 'portrait'} onChange={() => setPrint({ orientation: 'portrait' })} /> 縦
             </label>
           </div>
-          <label className="flex flex-col gap-1">
-            透かしの文字（各パーツに薄く入ります。空欄なら入れません）
-            <input type="text" className="w-64" value={watermark} placeholder="例: KX125" onChange={(e) => setPrint({ watermark: e.target.value })} />
-          </label>
-          {typeof print.watermark === 'string' && print.watermark !== savedName && savedName && (
-            <button className="btn self-start" onClick={() => setPrint({ watermark: undefined })}>
-              保存した名前（{savedName}）に戻す
-            </button>
-          )}
-          <p className="text-sm">英数字だけが印刷されます。日本語などの文字は消えます。</p>
           <label className="flex items-center gap-2">
-            透かしの濃さ
-            <span className="text-sm">薄い</span>
-            <input type="range" min={5} max={60} step={1} value={Math.round(shade * 100)} onChange={(e) => setPrint({ watermarkShade: Number(e.target.value) / 100 })} />
-            <span className="text-sm">濃い</span>
-            <span className="w-10 text-right font-mono">{Math.round(shade * 100)}%</span>
+            印刷名
+            <input type="text" className="w-64" value={print.watermark ?? ''} placeholder={savedName} onChange={(e) => setPrint({ watermark: e.target.value })} />
           </label>
         </div>
       </fieldset>
@@ -70,11 +54,6 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
             <button className="btn !min-h-8" disabled={scope === 'all'} onClick={() => setPrint({ scope: 'all' })}>
               すべてチェック
             </button>
-            {edited && (
-              <button className="btn !min-h-8" disabled={scope === 'edited'} onClick={() => setPrint({ scope: 'edited' })}>
-                編集した部品だけ（{labels[edited[0]]}〜{labels[edited[1] - 1]}）
-              </button>
-            )}
             <button className="btn !min-h-8" disabled={picked.size === 0} onClick={() => pickIds([])}>
               すべて外す
             </button>

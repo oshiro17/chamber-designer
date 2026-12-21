@@ -16,10 +16,8 @@ export interface PrintSettings {
   overlap: number
   /** 透かしの文字。未指定なら保存した名前を使う */
   watermark?: string
-  /** 透かしの濃さ（0 = 白、1 = 黒） */
-  watermarkShade?: number
-  /** all = 全部品、edited = 部分編集した部品だけ、pick = pieces で選んだ部品だけを印刷する。未指定は、部分編集した設計なら edited、それ以外は all */
-  scope?: 'all' | 'edited' | 'pick'
+  /** all = 全部品、pick = pieces で選んだ部品だけを印刷する。未指定は all */
+  scope?: 'all' | 'pick'
   /** scope が pick のときに印刷する部品。部品の始端の測定点の id */
   pieces?: string[]
 }
@@ -68,7 +66,7 @@ export const printable = (t: string): string =>
     .trim()
 
 /** 透かしの濃さの初期値 */
-export const WM_SHADE = 0.18
+export const WM_SHADE = 0.5
 
 const CUT_W = 0.35
 const MARK_W = 0.25

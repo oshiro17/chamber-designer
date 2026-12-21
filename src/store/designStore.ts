@@ -5,9 +5,9 @@ import { computeProfile, type DiameterKind, type MeasurementPoint, type Station 
 import { checkShape } from '../geometry/shapeCheck'
 import type { Pt2 } from '../geometry/wireTrace'
 import type { PrintSettings } from '../output/layout'
-import { defaultDesign, newId, type Design } from './design'
+import { baseOf, defaultDesign, newId, type Design } from './design'
 
-export type Tab = 'dimension' | 'bend' | 'unroll' | 'output'
+export type Tab = 'dimension' | 'bend' | 'unroll' | 'output' | 'part'
 
 /** 3D の視点。横 = バイクの側面（手前側）から見た向き */
 export type ViewDir = 'iso' | 'side' | 'back' | 'top' | 'front'
@@ -78,8 +78,6 @@ interface State {
   removeAllBends: () => void
   /** 折れ角が目安を超える曲げを、測定点を足して数か所に分ける */
   spreadSteepFolds: () => void
-  /** 部分編集を終える。部品番号はそのまま残す */
-  endPartial: () => void
   /** 継ぎ目 1 か所の折れ角の上限を変え、自動で分けた曲げを分け直す */
   setGentle: (deg: number) => void
 
@@ -102,12 +100,19 @@ interface State {
   setFabrication: (patch: Partial<FabricationSettings>) => void
   setPrint: (patch: Partial<PrintSettings>) => void
   setTab: (t: Tab) => void
+  /** 部品 k（0 始まり）の長さ [mm] を変える。その先の部品は形を保ったまま動く */
+  setPieceLength: (k: number, mm: number) => void
+  /** 測定点 i の直径 [mm] を変える。測定点を共有する前後の部品の端の直径が変わる */
+  setPointDiameter: (i: number, mm: number) => void
+  /** 測定点 i での折れを、方向 phi と折れ角 theta [deg] で置き換える */
+  setJointFold: (i: number, phiDeg: number, thetaDeg: number) => void
+  /** 今の形を部分編集の差分の基準にする */
+  setBase: () => void
   fit: (dir?: ViewDir) => void
   playAssemble: () => void
   say: (text: string) => void
 }
 
-const PARTIAL_LOCKED = '部分編集中は寸法を変更できません。選んでいない部品とつながらなくなるためです'
 const LOCKED = '曲げがあるため寸法は変更できません。寸法を変える場合は「曲げ」タブで曲げをすべて削除してください'
 
 const profileOf = (d: Design) => computeProfile(d.points, { diameterKind: d.diameterKind, thickness: d.thickness })
@@ -118,32 +123,18 @@ export function draftFold(d: Design, draft: BendDraft | null): Fold | null {
 }
 
 /** 測定点ごとの折れ。同じ測定点の折れは extra で置き換える */
-export function foldsByIndex(d: Design, extra: Fold | null = null): (Fold | undefined)[] {
+export function foldsByIndex(d: Pick<Design, 'points' | 'folds'>, extra: Fold | null = null): (Fold | undefined)[] {
   const all = extra ? [...d.folds.filter((f) => f.pointId !== extra.pointId), extra] : d.folds
   return d.points.map((p) => all.find((f) => f.pointId === p.id))
 }
 
-export function axisOf(d: Design, stations: Station[], extra: Fold | null = null): FoldedAxis {
+export function axisOf(d: Pick<Design, 'points' | 'folds'>, stations: Station[], extra: Fold | null = null): FoldedAxis {
   return foldedAxis(stations, foldsByIndex(d, extra))
 }
 
-/** 部分編集で曲げ直す範囲 [a, b]（測定点の番号）。部分編集中でなければ null */
-export const partialRange = (d: Design): [number, number] | null => rangeIndex(d, d.partial)
-
-/** 部分編集で曲げ直した範囲 [a, b]（測定点の番号）。部品 a〜b-1 が編集した部品 */
-export const editedRange = (d: Design): [number, number] | null => rangeIndex(d, d.edited)
-
-function rangeIndex(d: Design, r: { from: string; to: string } | undefined): [number, number] | null {
-  if (!r) return null
-  const a = d.points.findIndex((p) => p.id === r.from)
-  const b = d.points.findIndex((p) => p.id === r.to)
-  return a >= 0 && b > a ? [a, b] : null
-}
-
-/** 折れる位置の測定点の番号。先頭と末尾は除く。部分編集中は範囲の内側だけで、範囲の境目の折れは変えない */
-export function foldablePoints(d: Design): number[] {
-  const r = partialRange(d)
-  return d.points.map((_, i) => i).filter((i) => (r ? i > r[0] && i < r[1] : i > 0 && i < d.points.length - 1))
+/** 折れる位置の測定点の番号。先頭と末尾は除く */
+export function foldablePoints(d: Pick<Design, 'points'>): number[] {
+  return d.points.map((_, i) => i).filter((i) => i > 0 && i < d.points.length - 1)
 }
 
 /** 部品ごとの番号（入口から順） */
@@ -180,38 +171,6 @@ export function carryPieceData(old: Design, next: Design): Design {
   return out
 }
 
-/** 部分編集で分ける部品の長さの目安 [mm] */
-const PARTIAL_STEP = 50
-
-/**
- * 部品 i〜j（0 始まり）だけを曲げ直す部分編集を始める。部品番号を今の番号で固定し、
- * 選んだ部品を PARTIAL_STEP ほどの長さに分けて、その間の継ぎ目で曲げられるようにする
- */
-export function startPartial(d: Design, i: number, j: number): Design | null {
-  const pr = profileOf(d)
-  if (!pr.ok || i < 0 || j < i || j + 1 >= d.points.length) return null
-  const S = pr.profile.stations.map((st) => st.s)
-  const fixed: Design = { ...d, labels: Object.fromEntries(pieceLabels(d).map((l, k) => [d.points[k].id, l])) }
-  const stationS: number[] = []
-  S.forEach((s, k) => {
-    stationS.push(s)
-    if (k < i || k > j || k + 1 >= S.length) return
-    const len = S[k + 1] - s
-    const n = Math.max(1, Math.min(Math.ceil(len / PARTIAL_STEP), Math.floor(len / MIN_PIECE_LEN)))
-    for (let q = 1; q < n; q++) stationS.push(s + (len * q) / n)
-  })
-  const next = designWithStations(fixed, stationS)
-  const range = { from: d.points[i].id, to: d.points[j + 1].id }
-  return { ...next, partial: range, edited: range }
-}
-
-/** 針金から読んだ折れを設計の折れの組にする。部分編集中は範囲の外の折れを残す */
-export function withWireFolds(d: Design, foldDeg: number[], mirrored: boolean): Fold[] {
-  const inner = wireFolds(d, foldDeg, mirrored)
-  if (!d.partial) return inner
-  const editable = new Set(foldablePoints(d).map((i) => d.points[i].id))
-  return [...d.folds.filter((f) => !editable.has(f.pointId)), ...inner]
-}
 
 /** 折れを加えても製作できる形状かを調べる。問題があれば理由を返す */
 export function bendProblem(d: Design, f: Fold): string | null {
@@ -271,8 +230,6 @@ export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen 
   const L = S[S.length - 1]
   const byIdx = foldsByIndex(d)
   const folded = byIdx.map((f, i) => (f && foldAngle(f) > 1e-9 ? i : -1)).filter((i) => i >= 0)
-  // 部分編集中は範囲の内側の曲げだけを分け、範囲の境目から minLen より内側に収める
-  const range = partialRange(d)
   const editable = new Set(foldablePoints(d))
   type Target = { s: number; a: number; b: number; from: number; group?: string; groupPoint?: string }
   const targets: Target[] = []
@@ -287,12 +244,8 @@ export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen 
     const group = f.group ?? f.id
     const groupPoint = f.groupPoint ?? d.points[i].id
     // 隣の曲げとは間を半分ずつ使い、入口・出口からは minLen 離す
-    let left = n > 0 ? (S[i] - S[folded[n - 1]]) / 2 : S[i] - minLen
-    let right = n < folded.length - 1 ? (S[folded[n + 1]] - S[i]) / 2 : L - minLen - S[i]
-    if (range) {
-      left = Math.min(left, S[i] - S[range[0]] - minLen)
-      right = Math.min(right, S[range[1]] - S[i] - minLen)
-    }
+    const left = n > 0 ? (S[i] - S[folded[n - 1]]) / 2 : S[i] - minLen
+    const right = n < folded.length - 1 ? (S[folded[n + 1]] - S[i]) / 2 : L - minLen - S[i]
     const half = Math.max(0, Math.min(left, right))
     let k = Math.ceil(th / maxDeg)
     if (k % 2 === 0) k++
@@ -311,7 +264,7 @@ export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen 
   for (const t of targets) {
     let near = -1
     S.forEach((v, j) => {
-      const ok = (!foldedSet.has(j) || j === t.from) && (!range || (j > range[0] && j < range[1]) || j === t.from)
+      const ok = !foldedSet.has(j) || j === t.from
       if (ok && Math.abs(v - t.s) < minLen && (near < 0 || Math.abs(v - t.s) < Math.abs(S[near] - t.s))) near = j
     })
     if (near >= 0) t.s = S[near]
@@ -345,7 +298,7 @@ export function spreadFolds(d: Design, maxDeg = gentleOf(d.fabrication), minLen 
 
 /**
  * 自動で分けた曲げをもとの 1 か所の曲げにまとめ直し、使わなくなった自動の測定点を消してから、上限 maxDeg で分け直す。
- * 上限を大きくするほど部品は少なくなる。部分編集中は範囲の内側の曲げだけを扱う
+ * 上限を大きくするほど部品は少なくなる
  */
 export function respread(d: Design, maxDeg: number): Design {
   const editable = new Set(foldablePoints(d).map((i) => d.points[i].id))
@@ -362,11 +315,10 @@ export function respread(d: Design, maxDeg: number): Design {
   if (groups.size === 0) return d
   const folds: Fold[] = [...rest, ...[...groups].map(([group, g]) => ({ id: newId('f'), pointId: g.pointId, a: g.a, b: g.b, group, groupPoint: g.pointId }))]
   const used = new Set(folds.map((f) => f.pointId))
-  const keepIds = new Set([d.partial?.from, d.partial?.to, d.edited?.from, d.edited?.to])
   const points: MeasurementPoint[] = []
   let carry = 0
   d.points.forEach((p, i) => {
-    const keep = i === 0 || i === d.points.length - 1 || !p.auto || used.has(p.id) || keepIds.has(p.id)
+    const keep = i === 0 || i === d.points.length - 1 || !p.auto || used.has(p.id)
     if (!keep) {
       carry += p.distance
       return
@@ -398,11 +350,21 @@ export function foldsProblem(d: Design, folds: Fold[]): string | null {
 
 export const useDesignStore = create<State>((set, get) => {
   const edit = (fn: (d: Design) => Design) => set({ design: fn(get().design), message: '' })
-  const locked = () => {
-    if (get().design.partial) {
-      set({ message: PARTIAL_LOCKED })
-      return true
+  /** 部分編集タブの変更を反映する。寸法のエラーや製作できない形になるなら反映せず理由を出す */
+  const applyShape = (next: Design) => {
+    const pr = profileOf(next)
+    if (!pr.ok) {
+      set({ message: pr.issues[0]?.message ?? '寸法にエラーがあります' })
+      return
     }
+    const problem = foldsProblem(next, next.folds)
+    if (problem) {
+      set({ message: `反映できません: ${problem}` })
+      return
+    }
+    set({ design: next, message: '' })
+  }
+  const locked = () => {
     if (isFolded(get().design.folds)) {
       set({ message: LOCKED })
       return true
@@ -427,11 +389,6 @@ export const useDesignStore = create<State>((set, get) => {
     },
     // 区間を二等分して測定点を足すだけなので、折れがあっても形と長さは変わらない
     insertAfter: (index) => {
-      const r = partialRange(get().design)
-      if (r && (index < r[0] || index >= r[1])) {
-        set({ message: '部分編集中は、曲げ直す範囲の中にだけ測定点を挿入できます' })
-        return
-      }
       edit((d) => {
         const cur = d.points[index]
         const next = d.points[index + 1]
@@ -533,17 +490,10 @@ export const useDesignStore = create<State>((set, get) => {
     removeBend: (id) => {
       const d = get().design
       const f = d.folds.find((x) => x.id === id)
-      if (!f || !foldablePoints(d).some((i) => d.points[i].id === f.pointId)) {
-        set({ message: '部分編集中は、曲げ直す範囲の外の曲げは削除できません' })
-        return
-      }
+      if (!f) return
       edit((x) => ({ ...x, folds: x.folds.filter((g) => g.id !== id) }))
     },
-    removeAllBends: () =>
-      edit((d) => {
-        const editable = new Set(foldablePoints(d).map((i) => d.points[i].id))
-        return { ...d, folds: d.partial ? d.folds.filter((f) => !editable.has(f.pointId)) : [] }
-      }),
+    removeAllBends: () => edit((d) => ({ ...d, folds: [] })),
     setGentle: (deg) => {
       const { design } = get()
       const withDeg: Design = { ...design, fabrication: { ...design.fabrication, gentleDeg: deg } }
@@ -560,12 +510,6 @@ export const useDesignStore = create<State>((set, get) => {
       const before = design.points.length - 1
       const after = next.points.length - 1
       set({ design: next, message: `上限を ${deg}° にして曲げを分け直しました（部品 ${before} → ${after}）` })
-    },
-    endPartial: () => {
-      const { design } = get()
-      if (!design.partial) return
-      const { partial: _, ...rest } = design
-      set({ design: rest, message: '部分編集を終えました。部品番号はそのまま残ります' })
     },
     spreadSteepFolds: () => {
       const { design } = get()
@@ -644,21 +588,56 @@ export const useDesignStore = create<State>((set, get) => {
       const { design, wire } = get()
       if (!wire) return
       const next = designWithStations(design, stationS)
-      const folds = withWireFolds(next, foldDeg, wireMirrored(wire))
+      const folds = wireFolds(next, foldDeg, wireMirrored(wire))
       const problem = foldsProblem(next, folds)
       if (problem) {
         set({ message: `反映できません: ${problem}` })
         return
       }
       const added = next.points.length - design.points.length
-      set({ design: { ...next, folds }, message: `針金の形を反映しました（曲げ ${folds.filter((f) => foldablePoints(next).some((i) => next.points[i].id === f.pointId)).length} か所${added > 0 ? `、測定点を ${added} 点追加` : ''}）` })
+      set({ design: { ...next, folds }, message: `針金の形を反映しました（曲げ ${folds.length} か所${added > 0 ? `、測定点を ${added} 点追加` : ''}）` })
     },
 
     setName: (name) => edit((d) => ({ ...d, name })),
     setOrient: (patch) => edit((d) => ({ ...d, orient: { ...d.orient, ...patch } })),
     setFabrication: (patch) => edit((d) => ({ ...d, fabrication: { ...d.fabrication, ...patch } })),
     setPrint: (patch) => edit((d) => ({ ...d, print: { ...d.print, ...patch } })),
-    setTab: (tab) => set({ tab, draft: null, message: '' }),
+    setTab: (tab) => {
+      const { design } = get()
+      // 部分編集タブを初めて開いたときの形を差分の基準にする
+      if (tab === 'part' && !design.base && profileOf(design).ok) set({ design: { ...design, base: baseOf(design) } })
+      set({ tab, draft: null, message: '' })
+    },
+    setPieceLength: (k, mm) => {
+      const d = get().design
+      if (!(Number.isFinite(mm) && mm > 0) || !d.points[k + 1]) {
+        set({ message: '長さは 0 より大きい数値にしてください' })
+        return
+      }
+      applyShape({ ...d, points: d.points.map((p, i) => (i === k + 1 ? { ...p, distance: mm } : p)) })
+    },
+    setPointDiameter: (i, mm) => {
+      const d = get().design
+      if (!d.points[i]) return
+      applyShape({ ...d, points: d.points.map((p, j) => (j === i ? { ...p, diameter: mm } : p)) })
+    },
+    setJointFold: (i, phiDeg, thetaDeg) => {
+      const d = get().design
+      if (!foldablePoints(d).includes(i) || !Number.isFinite(phiDeg) || !(Number.isFinite(thetaDeg) && thetaDeg >= 0)) {
+        set({ message: '角度は 0 以上の数値にしてください' })
+        return
+      }
+      const id = d.points[i].id
+      const rest = d.folds.filter((f) => f.pointId !== id)
+      // 自動で分けた曲げの印は外し、この継ぎ目だけの折れにする
+      const folds = thetaDeg > 1e-9 ? [...rest, foldFromParams(newId('f'), id, phiDeg, thetaDeg)] : rest
+      applyShape({ ...d, folds })
+    },
+    setBase: () => {
+      const d = get().design
+      if (!profileOf(d).ok) return
+      set({ design: { ...d, base: baseOf(d) }, message: '今の形を差分の基準にしました' })
+    },
     playAssemble: () => set({ assembleAt: performance.now() }),
     fit: (dir) => set((st) => ({ fitNonce: st.fitNonce + 1, viewDir: dir ?? st.viewDir })),
     say: (message) => set({ message }),

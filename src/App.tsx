@@ -1,8 +1,9 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { BendTab } from './components/BendTab'
 import { DimensionTab } from './components/DimensionTab'
 import { Library } from './components/Library'
 import { PatternView } from './components/PatternView'
+import { PartEditTab } from './components/PartEditTab'
 import { PagePreview, PrintTab } from './components/PrintTab'
 import { UnrollTab } from './components/UnrollTab'
 import { usePages } from './components/usePages'
@@ -11,12 +12,14 @@ import { WirePhotoView } from './components/WireTrace'
 import { mm3ToLiters } from './geometry/profile'
 import { DerivedContext, useComputeDerived, useFabrication } from './store/derived'
 import { useDesignStore, type Tab } from './store/designStore'
+import { changedPieces, shapeFabrication } from './store/partDiff'
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'dimension', label: '寸法' },
   { key: 'bend', label: '曲げ' },
   { key: 'unroll', label: '展開図' },
   { key: 'output', label: '印刷' },
+  { key: 'part', label: '部分編集' },
 ]
 
 export default function App() {
@@ -24,8 +27,15 @@ export default function App() {
   const tab = useDesignStore((s) => s.tab)
   const setTab = useDesignStore((s) => s.setTab)
   const message = useDesignStore((s) => s.message)
-  const fabrication = useFabrication(derived, tab === 'unroll' || tab === 'output')
-  const pages = usePages(tab === 'output' ? fabrication : null)
+  const fabrication = useFabrication(derived, tab === 'unroll' || tab === 'output' || tab === 'part')
+  const base = useDesignStore((s) => s.design.base)
+  const baseFab = useMemo(() => (tab === 'part' && base ? shapeFabrication(base) : null), [tab, base])
+  const design = useDesignStore((s) => s.design)
+  const changed = useMemo(
+    () => (tab === 'part' && base && baseFab && fabrication && fabrication.errors.length === 0 ? changedPieces(base, baseFab, design, fabrication) : null),
+    [tab, base, baseFab, design, fabrication],
+  )
+  const pages = usePages(tab === 'output' || tab === 'part' ? fabrication : null, tab === 'part' ? (changed ?? []) : undefined)
   const [unrollView, setUnrollView] = useState<'pattern' | '3d'>('pattern')
   const [wireView, setWireView] = useState<'photo' | '3d'>('photo')
   const wire = useDesignStore((s) => s.wire)
@@ -33,7 +43,7 @@ export default function App() {
 
   const viewer =
     profile && centerline ? (
-      <Viewer3D profile={profile} centerline={centerline} fabrication={tab === 'unroll' ? fabrication : null} />
+      <Viewer3D profile={profile} centerline={centerline} fabrication={tab === 'unroll' || tab === 'part' ? fabrication : null} changed={changed ?? []} />
     ) : (
       <div className="flex h-full items-center justify-center bg-[#1a1d22] p-6 text-center text-white">直径と距離を入力すると 3D が表示されます</div>
     )
@@ -50,6 +60,8 @@ export default function App() {
       <BendTab wireView={wireView} onWireView={setWireView} />
     ) : tab === 'unroll' ? (
       <UnrollTab fabrication={fabrication} view={unrollView} onView={setUnrollView} />
+    ) : tab === 'part' ? (
+      <PartEditTab changed={changed} pages={pages} />
     ) : (
       <PrintTab fabrication={fabrication} pages={pages} />
     )
@@ -92,6 +104,7 @@ export default function App() {
         <div className="statusbar flex gap-3 overflow-hidden whitespace-nowrap" style={{ paddingBottom: 'max(2px, env(safe-area-inset-bottom))' }}>
           <span>全長 {result.ok ? `${result.profile.length.toFixed(1)} mm` : '—'}</span>
           <span>容積 {result.ok ? `${mm3ToLiters(result.profile.volume).toFixed(3)} L` : '—'}</span>
+          <span>部品 {result.ok ? result.profile.stations.length - 1 : '—'}</span>
           <span className="truncate">{message}</span>
         </div>
       </div>

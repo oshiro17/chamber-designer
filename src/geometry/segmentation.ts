@@ -3,7 +3,7 @@ import type { Vec3 } from './vec3'
 /** 製作する部品（両端を平面で切った円すい台または円柱）。測定点の間ごとに 1 つ */
 export interface FabPiece {
   index: number
-  /** 型紙に書く部品番号。部分編集で分けた部品は「5-1」のような枝番になる */
+  /** 型紙に書く部品番号。分けた部品は「5-1」のような枝番になる */
   label: string
   /** 前後の部品の番号。端の部品にはない */
   prevLabel?: string

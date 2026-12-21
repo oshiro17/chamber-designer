@@ -4,9 +4,8 @@ import { foldAngle, foldParams } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import { defaultDesign, newId, parseDesign } from './design'
-import { axisOf, foldsByIndex as foldsByIdx, designWithStations, editedRange, foldablePoints, partialRange, pieceLabels, spreadFolds, startPartial, steepFolds, useDesignStore, wireFolds, wireMirrored, withWireFolds } from './designStore'
-import { foldFromParams } from '../geometry/fold'
-import type { Design } from './design'
+import { axisOf, foldsByIndex as foldsByIdx, designWithStations, spreadFolds, steepFolds, useDesignStore, wireFolds, wireMirrored } from './designStore'
+import { changedPieces, shapeFabrication } from './partDiff'
 
 const S = () => useDesignStore.getState()
 const profile = () => {
@@ -313,80 +312,60 @@ describe('急な曲げを分ける', () => {
 })
 
 describe('部分編集', () => {
-  const fabOf = (d: Design) => {
-    const r = computeProfile(d.points, { diameterKind: d.diameterKind, thickness: d.thickness })
-    if (!r.ok) throw new Error('invalid')
-    return computeFabrication(r.profile.stations, axisOf(d, r.profile.stations), d.fabrication, pieceLabels(d))
+  /** 部分編集タブを開いて基準を決め、fn で変えたあと、型紙が変わった部品の番号を返す */
+  const diffAfter = (fn: () => void) => {
+    S().setTab('part')
+    const base = S().design.base!
+    fn()
+    const d = S().design
+    return changedPieces(base, shapeFabrication(base)!, d, shapeFabrication(d)!)
   }
 
-  it('選んだ部品だけを枝番付きで分け、範囲の内側だけ曲げられる', () => {
+  beforeEach(() => {
     bend(3, 0, 8)
     bend(6, 90, 9)
-    const base = { ...S().design, fabrication: { ...S().design.fabrication, pieceSeams: { 5: 90 } } }
-    const d = startPartial(base, 3, 4)!
-    const labels = pieceLabels(d)
-    expect(labels.slice(0, 3)).toEqual(['1', '2', '3'])
-    expect(labels.filter((l) => l.startsWith('4-')).length).toBeGreaterThan(1)
-    expect(labels).toContain('6')
-    expect(labels.at(-1)).toBe(String(base.points.length - 1))
-    // 溶接線の個別設定は、番号がずれても同じ部品に付いたまま
-    expect(d.fabrication.pieceSeams?.[labels.indexOf('6')]).toBe(90)
-    expect(Object.keys(d.fabrication.pieceSeams ?? {})).toHaveLength(1)
-    const ids = foldablePoints(d).map((i) => d.points[i].id)
-    expect(ids).not.toContain(base.points[3].id)
-    expect(ids).not.toContain(base.points[5].id)
-    expect(ids.length).toBeGreaterThan(0)
   })
 
-  it('範囲の内側を曲げ直しても、選んでいない部品の型紙は変わらない', () => {
-    bend(3, 0, 8)
-    bend(6, 90, 9)
-    const base = S().design
-    const before = fabOf(base)
-    const d = startPartial(base, 3, 4)!
-    const inner = foldablePoints(d)
-    const folds = [...d.folds, ...inner.slice(0, 2).map((i, k) => foldFromParams(`x${k}`, d.points[i].id, 30 + 60 * k, 7))]
-    const after = fabOf({ ...d, folds })
-    expect(after.errors).toEqual([])
-    for (const [k, p] of before.fab.pieces.entries()) {
-      if (p.label === '4' || p.label === '5') continue
-      const q = after.fab.pieces.findIndex((x) => x.label === p.label)
-      expect(q).toBeGreaterThanOrEqual(0)
-      const o0 = before.unrolled[k].outline
-      const o1 = after.unrolled[q].outline
-      expect(o1.length).toBe(o0.length)
-      o0.forEach((pt, m) => {
-        expect(o1[m][0]).toBeCloseTo(pt[0], 6)
-        expect(o1[m][1]).toBeCloseTo(pt[1], 6)
-      })
-    }
+  it('タブを初めて開いたときの形を基準にし、何も変えなければ差分はない', () => {
+    expect(S().design.base).toBeUndefined()
+    expect(diffAfter(() => {})).toEqual([])
   })
 
-  it('写真から読んだ折れは範囲の内側だけを置き換え、範囲の外の折れは残す', () => {
-    bend(3, 0, 8)
-    bend(6, 90, 9)
-    const d = startPartial(S().design, 3, 4)!
-    const deg = d.points.map(() => 5)
-    const folds = withWireFolds(d, deg, false)
-    const outside = d.folds.map((f) => f.pointId)
-    for (const id of outside) expect(folds.some((f) => f.pointId === id)).toBe(true)
-    expect(folds.length).toBe(outside.length + foldablePoints(d).length)
+  it('長さを変えると、その部品だけが変わる', () => {
+    const len = S().design.points[3].distance
+    expect(diffAfter(() => S().setPieceLength(2, len + 20))).toEqual([2])
+    expect(S().design.points[3].distance).toBe(len + 20)
   })
 
-  it('部分編集中は寸法を変えられず、範囲の外の曲げは消せない', () => {
-    bend(3, 0, 8)
-    const d = startPartial(S().design, 3, 4)!
-    useDesignStore.setState({ design: d })
-    S().updatePoint(1, { diameter: 99 })
-    expect(S().design.points[1].diameter).toBe(d.points[1].diameter)
-    S().removeBend(d.folds[0].id)
-    expect(S().design.folds.length).toBe(1)
-    S().removeAllBends()
-    expect(S().design.folds.length).toBe(1)
-    S().endPartial()
-    expect(S().design.partial).toBeUndefined()
-    expect(editedRange(S().design)).toEqual(partialRange(d))
-    expect(pieceLabels(S().design)).toEqual(pieceLabels(d))
+  it('直径を変えると、測定点を共有する前後の 2 部品が変わる', () => {
+    expect(diffAfter(() => S().setPointDiameter(4, S().design.points[4].diameter + 6))).toEqual([3, 4])
+  })
+
+  it('角度を変えると継ぎ目の前後の 2 部品だけが変わり、その先の部品は向きが変わっても型紙は同じ', () => {
+    expect(diffAfter(() => S().setJointFold(3, 0, 20))).toEqual([2, 3])
+    // 基準は最初に開いたときの形のままなので、差分は積み上がる
+    expect(diffAfter(() => S().setJointFold(2, 45, 10))).toEqual([1, 2, 3])
+  })
+
+  it('製作できない値は反映しない', () => {
+    const before = S().design
+    S().setPieceLength(1, -5)
+    S().setJointFold(3, 0, 120)
+    expect(S().design).toBe(before)
+  })
+
+  it('今の形を基準にすると、差分はなくなる', () => {
+    S().setTab('part')
+    S().setPieceLength(2, 99)
+    S().setBase()
+    const d = S().design
+    expect(changedPieces(d.base!, shapeFabrication(d.base!)!, d, shapeFabrication(d)!)).toEqual([])
+  })
+
+  it('基準は保存データに残る', () => {
+    S().setTab('part')
+    const r = parseDesign(JSON.parse(JSON.stringify(S().design)))
+    expect(r.ok && r.design.base?.points.length).toBe(S().design.points.length)
   })
 })
 

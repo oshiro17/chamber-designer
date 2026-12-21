@@ -48,17 +48,13 @@ export function UnrollTab({ fabrication, view, onView }: { fabrication: Fabricat
       </div>
 
       <fieldset className="group">
-        <legend>溶接</legend>
-        <p>溶接線の位置（部品一覧で個別に指定していない部品は一直線になります。3D では赤線）</p>
-        <div className="mt-1 flex flex-wrap gap-1">
+        <legend>溶接位置</legend>
+        <div className="flex flex-wrap gap-1">
           {SEAM_DIRS.map((d) => (
             <button key={d.deg} className={`btn ${settings.seam === d.deg ? 'on' : ''}`} onClick={() => setFab({ seam: d.deg })}>
               {d.label}
             </button>
           ))}
-          <label className="flex items-center gap-1">
-            <NumberField value={settings.seam} onChange={(v) => Number.isFinite(v) && setFab({ seam: norm(v) })} className="w-16" label="溶接線の角度" />°
-          </label>
         </div>
       </fieldset>
 

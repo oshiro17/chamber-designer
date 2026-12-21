@@ -5,7 +5,7 @@ import { computeProfile } from '../geometry/profile'
 import { darkness, detectWire, snapTrace, type Gray } from '../geometry/wireSnap'
 import { refineForWire, type Pt2, type WireRefine } from '../geometry/wireTrace'
 import type { Design } from '../store/design'
-import { designWithStations, foldablePoints, foldsProblem, partialRange, useDesignStore, wireMirrored, withWireFolds, type WireTrace } from '../store/designStore'
+import { designWithStations, foldablePoints, foldsProblem, useDesignStore, wireFolds, wireMirrored, type WireTrace } from '../store/designStore'
 import { useDerived } from '../store/derived'
 
 const MIN_PIECE = 25
@@ -66,7 +66,7 @@ function useDark(url: string | undefined): DarkMap | null | undefined {
 }
 
 interface WireResult {
-  /** 読み取った範囲（部分編集中は曲げ直す範囲だけ）の結果。番号は範囲の始端が 0 */
+  /** 読み取った結果。番号は入口が 0 */
   refine: WireRefine
   next: Design
   /** refine の番号 0 が、next の何番目の測定点か */
@@ -105,9 +105,8 @@ function useWireRefine(): WireResult | null {
   return useMemo(() => {
     const trace = mode === 'auto' ? autoTrace : (snapped?.trace ?? points)
     if (!trace || !profile || trace.length < 2) return null
-    // 部分編集中は、写真の針金を曲げ直す範囲だけの形として読み取り、範囲の外の測定点はそのまま残す
     const S = profile.stations.map((st) => st.s)
-    const [a, b] = partialRange(design) ?? [0, S.length - 1]
+    const [a, b] = [0, S.length - 1]
     const refine = refineForWire(trace, S.slice(a, b + 1).map((s) => s - S[a]), 3, MIN_PIECE, SMOOTH_MM, gentleOf(design.fabrication), MIN_FOLD_PIECE)
     if (!refine) return null
     const stationS = [...S.slice(0, a), ...refine.stationS.map((s) => s + S[a]), ...S.slice(b + 1)]
@@ -152,7 +151,6 @@ export function WirePhotoView() {
   const wire = useDesignStore((s) => s.wire)
   const addWirePoint = useDesignStore((s) => s.addWirePoint)
   const result = useWireRefine()
-  const partial = useDesignStore((s) => !!s.design.partial)
   const svgRef = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
 
@@ -255,8 +253,8 @@ export function WirePhotoView() {
               {i + 1 + (result?.offset ?? 0)}
             </text>
           ))}
-        {n >= 2 && endLabel(v[0], v[1], outer[0], partial ? '始め' : '入口', '#16a34a')}
-        {n >= 2 && endLabel(v[n - 1], v[n - 2], outer[n - 1], partial ? '終わり' : '出口', '#ea580c')}
+        {n >= 2 && endLabel(v[0], v[1], outer[0], '入口', '#16a34a')}
+        {n >= 2 && endLabel(v[n - 1], v[n - 2], outer[n - 1], '出口', '#ea580c')}
       </svg>
     </div>
   )
@@ -286,8 +284,6 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
     return (
       <fieldset className="group">
         <legend>針金の写真から読み取る</legend>
-        <p>床に置いた針金を真上から撮った写真をなぞって、各測定点の曲げを求めます。入口と出口が針金の両端に来るように縮尺を決めます。</p>
-        {design.partial && <p className="mt-1">部分編集中は、曲げ直す範囲だけの針金を撮ってください。範囲の始めと終わりが針金の両端に来るように縮尺を決め、範囲の内側の曲げだけを置き換えます。</p>}
         <input
           ref={fileRef}
           type="file"
@@ -312,7 +308,7 @@ export function WirePanel({ view, onView }: { view: 'photo' | '3d'; onView: (v: 
   const fit = result?.refine.fit
   const next = result?.next ?? design
   const mirrored = wireMirrored(wire)
-  const problem = result ? foldsProblem(next, withWireFolds(next, result.foldDeg, mirrored)) : null
+  const problem = result ? foldsProblem(next, wireFolds(next, result.foldDeg, mirrored)) : null
   const sOf = (i: number) => result?.stationS[i] ?? NaN
   const off = result?.offset ?? 0
   const oldIds = new Set(design.points.map((p) => p.id))

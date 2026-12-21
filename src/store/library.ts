@@ -45,9 +45,6 @@ export function deleteSaved(id: string, storage: Storage = localStorage): void {
 /** 「名前 のコピー」のうち、まだ使っていない名前を返す */
 export const copyName = (name: string, storage: Storage = localStorage): string => freeName(`${name} のコピー`, storage)
 
-/** 部分編集した設計の保存名「名前 編集済み部品」のうち、まだ使っていない名前を返す */
-export const editedName = (name: string, storage: Storage = localStorage): string => freeName(`${name} 編集済み部品`, storage)
-
 function freeName(base: string, storage: Storage): string {
   const used = new Set(listSaved(storage).map((e) => e.name))
   let candidate = base

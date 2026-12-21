@@ -17,6 +17,8 @@ interface Props {
   profile: Profile
   centerline: Centerline
   fabrication?: Fabrication | null
+  /** 部分編集タブで、型紙が変わった部品の番号。赤で表示する */
+  changed?: number[]
 }
 
 interface Ring {
@@ -51,7 +53,7 @@ function orientEuler(o: { zDeg: number; xDeg: number }): THREE.Euler {
   return new THREE.Euler(THREE.MathUtils.degToRad(o.xDeg), 0, THREE.MathUtils.degToRad(o.zDeg), 'XYZ')
 }
 
-export function Viewer3D({ profile, centerline, fabrication }: Props) {
+export function Viewer3D({ profile, centerline, fabrication, changed }: Props) {
   const orient = useDesignStore((s) => s.design.orient)
   const euler = useMemo(() => orientEuler(orient), [orient])
   const worldPoints = useMemo(() => centerline.points.map((p) => new THREE.Vector3(...p).applyEuler(euler)), [centerline, euler])
@@ -83,7 +85,7 @@ export function Viewer3D({ profile, centerline, fabrication }: Props) {
         <ambientLight intensity={0.15} />
         <directionalLight position={[300, 800, 500]} intensity={1.2} />
         <group rotation={euler}>
-          <Chamber profile={profile} centerline={centerline} frames={frames} rings={rings} fabrication={fabrication} euler={euler} />
+          <Chamber profile={profile} centerline={centerline} frames={frames} rings={rings} fabrication={fabrication} changed={changed} euler={euler} />
         </group>
         <Grid profile={profile} points={worldPoints} />
         <OrbitControls makeDefault enableDamping />
@@ -132,7 +134,7 @@ function toGeometry(pos: Float32Array, idx: Uint32Array, normals: boolean): THRE
   return g
 }
 
-function Chamber({ profile, centerline, frames, rings, fabrication, euler }: Props & { frames: Frame[]; rings: Ring[]; euler: THREE.Euler }) {
+function Chamber({ profile, centerline, frames, rings, fabrication, changed, euler }: Props & { frames: Frame[]; rings: Ring[]; euler: THREE.Euler }) {
   const tab = useDesignStore((s) => s.tab)
   const draft = useDesignStore((s) => s.draft)
   const pickS = useDesignStore((s) => s.pickS)
@@ -160,7 +162,7 @@ function Chamber({ profile, centerline, frames, rings, fabrication, euler }: Pro
     const p = e.point.clone().applyQuaternion(inv)
     pickS(nearestS(centerline, [p.x, p.y, p.z]))
   }
-  const showFab = tab === 'unroll' && fabrication && fabrication.errors.length === 0
+  const showFab = (tab === 'unroll' || tab === 'part') && fabrication && fabrication.errors.length === 0
 
   return (
     <group>
@@ -180,7 +182,7 @@ function Chamber({ profile, centerline, frames, rings, fabrication, euler }: Pro
           depthWrite={!showFab}
         />
       </mesh>
-      {showFab && <FabPieces fabrication={fabrication} />}
+      {showFab && <FabPieces fabrication={fabrication} changed={tab === 'part' ? changed : undefined} />}
 
       <Line points={centerline.points as [number, number, number][]} color="#f59e0b" lineWidth={1.5} dashed dashSize={12} gapSize={6} depthTest={false} renderOrder={2} />
       {rings.map(({ pts, st }) => (
@@ -238,12 +240,14 @@ function DirectionArrow({ centerline, frames, profile, s, phiDeg }: { centerline
 }
 
 const PIECE_COLORS = ['#f59e0b', '#38bdf8']
+const CHANGED_COLOR = '#ef4444'
+const SAME_COLORS = ['#9ca3af', '#d1d5db']
 
 const ROLL_TIME = 900
 const ROLL_GAP = 350
 const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x))
 
-function FabPieces({ fabrication }: { fabrication: Fabrication }) {
+function FabPieces({ fabrication, changed }: { fabrication: Fabrication; changed?: number[] }) {
   const assembleAt = useDesignStore((s) => s.assembleAt)
   const pieces = useMemo(
     () =>
@@ -311,7 +315,7 @@ function FabPieces({ fabrication }: { fabrication: Fabrication }) {
     <>
       {pieces.map((p, i) => (
         <mesh key={i} geometry={p.geometry}>
-          <meshStandardMaterial color={PIECE_COLORS[i % 2]} metalness={0.6} roughness={0.4} side={THREE.DoubleSide} />
+          <meshStandardMaterial color={changed ? (changed.includes(i) ? CHANGED_COLOR : SAME_COLORS[i % 2]) : PIECE_COLORS[i % 2]} metalness={0.6} roughness={0.4} side={THREE.DoubleSide} />
         </mesh>
       ))}
       {!playing &&

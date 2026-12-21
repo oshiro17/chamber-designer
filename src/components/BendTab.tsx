@@ -1,6 +1,6 @@
 import { gentleOf } from '../geometry/fabrication'
 import { foldParams, MAX_FOLD_DEG, MIN_FOLD_PIECE } from '../geometry/fold'
-import { bendProblem, draftFold, foldablePoints, partialRange, pieceLabels, steepFolds, useDesignStore } from '../store/designStore'
+import { bendProblem, draftFold, foldablePoints, steepFolds, useDesignStore } from '../store/designStore'
 import { useDerived } from '../store/derived'
 import { NumberField } from './NumberField'
 import { WirePanel } from './WireTrace'
@@ -16,7 +16,7 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
   const design = useDesignStore((s) => s.design)
   const wire = useDesignStore((s) => s.wire)
   const draft = useDesignStore((s) => s.draft)
-  const { startBend, pickPoint, confirmPick, setPhi, confirmDir, setAmount, confirmAmount, cancelBend, removeBend, removeAllBends, spreadSteepFolds, endPartial } = useDesignStore.getState()
+  const { startBend, pickPoint, confirmPick, setPhi, confirmDir, setAmount, confirmAmount, cancelBend, removeBend, removeAllBends, spreadSteepFolds } = useDesignStore.getState()
   const { profile, check } = useDerived()
   if (!profile || !check) return <p>寸法にエラーがあるため曲げられません。</p>
 
@@ -24,10 +24,8 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
   const f = draftFold(design, draft)
   const problem = f ? bendProblem(design, f) : null
   const sOf = (i: number) => profile.stations[i]?.s ?? NaN
-  const range = partialRange(design)
   const editable = new Set(candidates)
-  const steep = steepFolds(design).filter((i) => !range || editable.has(i))
-  const labels = pieceLabels(design)
+  const steep = steepFolds(design)
   const gentle = gentleOf(design.fabrication)
   const setGentle = useDesignStore.getState().setGentle
   const folds = design.points
@@ -36,19 +34,6 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
 
   return (
     <div className="flex flex-col gap-3">
-      {range && (
-        <fieldset className="group border-[#2b7fff]">
-          <legend>部分編集中</legend>
-          <p>
-            部品 {labels[range[0]]}
-            {range[1] - 1 > range[0] ? `〜${labels[range[1] - 1]}` : ''} を曲げ直しています。曲げられるのは範囲の内側の測定点（No.{range[0] + 2}〜No.{range[1]}）だけです。
-          </p>
-          <p className="mt-1 text-sm">選んでいない部品との継ぎ目（No.{range[0] + 1} と No.{range[1] + 1}）の角度と寸法は変えないので、印刷済みの部品とそのままつながります。曲げ直した区間の向きが変わると、その先の部品は形を保ったまま位置が動きます。</p>
-          <button className="btn mt-2" disabled={!!draft} onClick={endPartial}>
-            部分編集を終える
-          </button>
-        </fieldset>
-      )}
       {!draft && !wire && (
         <button className="btn primary self-start" disabled={candidates.length === 0} onClick={startBend}>
           曲げを追加
@@ -161,7 +146,6 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
           <span>°</span>
           <span className="pl-2 text-sm text-[#777]">（1〜{MAX_FOLD_DEG}°）</span>
         </div>
-        <p className="mt-1 text-sm">これより急な曲げは、部品を細かく分けて数か所で折ります。入力するとすぐに分け直します。大きくするほど部品は少なくなり、小さくするほど溶接しやすくなります。</p>
       </fieldset>
 
       <WirePanel view={wireView} onView={onWireView} />
@@ -216,7 +200,7 @@ export function BendTab({ wireView, onWireView }: { wireView: 'photo' | '3d'; on
         )}
         {folds.length > 0 && (
           <button className="btn mt-2" disabled={!!draft} onClick={removeAllBends}>
-            {range ? '範囲内の曲げをすべて削除' : '曲げをすべて削除'}
+            曲げをすべて削除
           </button>
         )}
       </fieldset>
