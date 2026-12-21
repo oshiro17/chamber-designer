@@ -21,7 +21,7 @@ function itemSvg(it: DrawItem): string {
   const color = it.kind === 'text' && it.shade !== undefined ? gray(it.shade) : COLORS[it.layer]
   if (it.kind === 'text') {
     const rot = it.angle ? ` transform="rotate(${num(it.angle)} ${num(it.x)} ${num(it.y)})"` : ''
-    return `<text x="${num(it.x)}" y="${num(it.y)}"${rot} font-size="${num(it.size)}" text-anchor="${it.anchor}" fill="${color}" font-family="Helvetica, Arial, sans-serif">${esc(printable(it.text))}</text>`
+    return `<text x="${num(it.x)}" y="${num(it.y)}"${rot} font-size="${num(it.size)}" text-anchor="${it.anchor}"${it.bold ? ' font-weight="bold"' : ''} fill="${color}" font-family="Helvetica, Arial, sans-serif">${esc(printable(it.text))}</text>`
   }
   const d = it.pts.map((p, i) => `${i ? 'L' : 'M'}${num(p[0])} ${num(p[1])}`).join(' ') + (it.closed ? ' Z' : '')
   const dash = it.dash ? ` stroke-dasharray="${it.dash.join(' ')}"` : ''

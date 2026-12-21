@@ -16,7 +16,8 @@ export async function pagesToPdf(pages: Page[]): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
   doc.setTitle('Chamber Designer - unrolled patterns (1:1)')
   doc.setCreator('Chamber Designer')
-  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const regular = await doc.embedFont(StandardFonts.Helvetica)
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold)
   for (const pg of pages) {
     const page = doc.addPage([mmToPt(pg.width), mmToPt(pg.height)])
     const X = (x: number) => mmToPt(x)
@@ -24,6 +25,7 @@ export async function pagesToPdf(pages: Page[]): Promise<Uint8Array> {
     for (const it of pg.items) {
       const color = it.kind === 'text' && it.shade !== undefined ? rgb(1 - it.shade, 1 - it.shade, 1 - it.shade) : COLORS[it.layer]
       if (it.kind === 'text') {
+        const font = it.bold ? bold : regular
         const size = mmToPt(it.size)
         const text = printable(it.text)
         if (!text) continue

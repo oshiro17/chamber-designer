@@ -43,6 +43,7 @@ export interface TextItem {
   angle?: number
   /** 透かしの濃さ（0 = 白、1 = 黒）。layer が watermark のときだけ使う */
   shade?: number
+  bold?: boolean
 }
 
 export type DrawItem = LineItem | TextItem
@@ -87,8 +88,6 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, nam
   items.push({ kind: 'line', pts: u.outline.map(f), closed: true, width: CUT_W, layer: 'cut' })
   if (u.seamLine) items.push({ kind: 'line', pts: u.seamLine.map(f), width: MARK_W, dash: [3, 2], layer: 'guide' })
 
-  const avoid: Rect[] = []
-  const labelBox = (x: number, y: number, text: string, size: number): Rect => ({ x0: x - 2, x1: x + text.length * size * 0.58 + 2, y0: y - size - 2, y1: y + 2 })
   for (const m of u.marks) {
     items.push({ kind: 'line', pts: [f(m.at0), f(m.at1)], width: 0.15, dash: [1.5, 2.5], layer: 'guide' })
     items.push({ kind: 'line', pts: [f(m.at0), f(m.in0)], width: MARK_W, layer: 'mark' })
@@ -97,7 +96,6 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, nam
     const l1 = f(m.in1)
     items.push({ kind: 'text', x: l0[0] + 1.2, y: l0[1] - 1, text: m.label, size: 3, anchor: 'start', layer: 'mark' })
     items.push({ kind: 'text', x: l1[0] + 1.2, y: l1[1] + 3.5, text: m.label, size: 3, anchor: 'start', layer: 'mark' })
-    avoid.push(labelBox(l0[0] + 1.2, l0[1] - 1, m.label, 3), labelBox(l1[0] + 1.2, l1[1] + 3.5, m.label, 3))
   }
 
   const n = u.edge0.length - 1
@@ -163,18 +161,8 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, nam
   // 流れ方向（排気側）を示す矢印。y が小さい方向が排気側。中央の文字の右に入る場合だけ描く
   const ax = cx + (maxW * k) / 2 + 6
   const arrow = ax + 3 < cx + availW / 2 + 6
-  const blockH = (horizontal ? lineH : stackH) * k
-  items.unshift(
-    ...watermarkItems(u.outline.map(f), printable(watermark), watermarkShade, [
-      ...avoid,
-      {
-        x0: cx - (maxW * k) / 2 - 4,
-        x1: arrow ? ax + 6 : cx + (maxW * k) / 2 + 4,
-        y0: cy - Math.max(blockH / 2, arrow ? 9 : 0) - 4,
-        y1: cy + Math.max(blockH / 2, arrow ? 6 : 0) + 4,
-      },
-    ]),
-  )
+  // 透かしはほかの線や文字の下に描く
+  items.unshift(...watermarkItems(u.outline.map(f), printable(watermark), watermarkShade))
   if (arrow) {
     const ay0 = cy + 6
     const ay1 = cy - 6
@@ -212,41 +200,51 @@ function distToPolygon([x, y]: Pt, poly: readonly Pt[]): number {
   return d
 }
 
-interface Rect {
-  x0: number
-  x1: number
-  y0: number
-  y1: number
-}
+/** 透かしの文字の高さ [mm]。大きいほうから試し、3 つ以上入る最初の大きさを使う */
+const WM_SIZES = [12, 9, 6]
+/** 右上がりに傾ける角度 [deg]（ページ座標では反時計回りなので負） */
+const WM_ANGLE = -20
+const WM_EDGE = 2
 
-const WM_SIZE = 4
-const WM_DX = 70
-const WM_DY = 35
-const WM_EDGE = 6
-
-/** 薄い文字の透かし。輪郭の内側に互い違いの格子で並べ、輪郭の近くとほかの文字（avoid）にかかる位置は飛ばす */
-function watermarkItems(outline: readonly Pt[], text: string, shade: number, avoid: readonly Rect[]): DrawItem[] {
+/** 太字の透かしを斜めに傾け、互い違いの格子で輪郭の内側に敷き詰める。輪郭からはみ出す位置は飛ばす */
+function watermarkItems(outline: readonly Pt[], text: string, shade: number): DrawItem[] {
   if (!text || outline.length < 3) return []
-  const w = text.length * WM_SIZE * 0.58
   const xs = outline.map((p) => p[0])
   const ys = outline.map((p) => p[1])
   const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
-  const out: DrawItem[] = []
-  for (let row = 0, y = minY + WM_DY / 2; y <= maxY; row++, y += WM_DY) {
-    for (let x = minX + WM_DX / 2 + (row % 2 ? WM_DX / 2 : 0); x <= maxX; x += WM_DX) {
-      const box = { x0: x - w / 2, x1: x + w / 2, y0: y - WM_SIZE, y1: y }
-      if (avoid.some((a) => box.x0 < a.x1 && a.x0 < box.x1 && box.y0 < a.y1 && a.y0 < box.y1)) continue
-      const corners: Pt[] = [
-        [box.x0, box.y0],
-        [box.x1, box.y0],
-        [box.x0, box.y1],
-        [box.x1, box.y1],
-      ]
-      if (!corners.every((c) => insidePolygon(c, outline) && distToPolygon(c, outline) >= WM_EDGE)) continue
-      out.push({ kind: 'text', x, y, text, size: WM_SIZE, anchor: 'middle', layer: 'watermark', shade })
+  const a = (WM_ANGLE * Math.PI) / 180
+  const c = Math.cos(a)
+  const sn = Math.sin(a)
+  let best: DrawItem[] = []
+  for (const size of WM_SIZES) {
+    const w = text.length * size * 0.68
+    const dx = w + size * 2.5
+    const dy = size * 3.5
+    // 文字の中央下（基準点）から見た、傾けたあとの文字の四隅
+    const corners = (
+      [
+        [-w / 2, 0],
+        [w / 2, 0],
+        [-w / 2, -size * 0.75],
+        [w / 2, -size * 0.75],
+      ] as Pt[]
+    ).map(([px, py]): Pt => [px * c - py * sn, px * sn + py * c])
+    // 部品の中心に 1 つ来るように格子をそろえる
+    const x0 = (minX + maxX) / 2
+    const y0 = (minY + maxY) / 2 + size * 0.375
+    const out: DrawItem[] = []
+    for (let row = Math.floor((minY - y0) / dy); y0 + row * dy <= maxY + size; row++) {
+      const y = y0 + row * dy
+      const shift = Math.abs(row) % 2 ? dx / 2 : 0
+      for (let x = x0 + shift + Math.floor((minX - x0 - shift) / dx) * dx; x <= maxX; x += dx) {
+        if (!corners.every(([qx, qy]) => insidePolygon([x + qx, y + qy], outline) && distToPolygon([x + qx, y + qy], outline) >= WM_EDGE)) continue
+        out.push({ kind: 'text', x, y, text, size, anchor: 'middle', layer: 'watermark', shade, bold: true, angle: WM_ANGLE })
+      }
     }
+    if (out.length >= 3) return out
+    if (out.length > best.length) best = out
   }
-  return out
+  return best
 }
 
 /** 線分を矩形でクリップする（Liang-Barsky） */
