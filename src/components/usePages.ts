@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { Fabrication } from '../geometry/fabrication'
 import { layoutPages, pieceDrawing, WM_SHADE, type Page } from '../output/layout'
-import { useDesignStore } from '../store/designStore'
+import { editedRange, useDesignStore } from '../store/designStore'
 import { listSaved } from '../store/library'
 
 /** 余白 [mm] とページの重なり [mm] は固定する */
@@ -26,9 +26,21 @@ export function usePages(fabrication: Fabrication | null): Page[] {
   const name = useDesignStore((s) => s.design.name)
   const watermark = useWatermark()
   const shade = useDesignStore((s) => s.design.print.watermarkShade)
+  const range = usePrintRange()
   return useMemo(() => {
     if (!fabrication || fabrication.errors.length > 0) return []
-    const drawings = fabrication.unrolled.map((u, i) => pieceDrawing(u, fabrication.fab.pieces[i], name, watermark, typeof shade === 'number' ? shade : WM_SHADE))
+    const drawings = fabrication.unrolled
+      .map((u, i) => pieceDrawing(u, fabrication.fab.pieces[i], name, watermark, typeof shade === 'number' ? shade : WM_SHADE))
+      .filter((_, i) => !range || (i >= range[0] && i < range[1]))
     return layoutPages(drawings, { orientation, margin: MARGIN, overlap: OVERLAP })
-  }, [fabrication, orientation, name, watermark, shade])
+  }, [fabrication, orientation, name, watermark, shade, range])
+}
+
+/** 印刷する部品の範囲 [a, b)。編集した部品だけを印刷するときだけ返し、全部品なら null */
+export function usePrintRange(): [number, number] | null {
+  const design = useDesignStore((s) => s.design)
+  const a = design.edited ? editedRange(design)?.[0] : undefined
+  const b = design.edited ? editedRange(design)?.[1] : undefined
+  const all = design.print.scope === 'all'
+  return useMemo(() => (a === undefined || b === undefined || all ? null : [a, b]), [a, b, all])
 }

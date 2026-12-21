@@ -3,7 +3,7 @@ import type { Fabrication } from '../geometry/fabrication'
 import { WM_SHADE, type Page } from '../output/layout'
 import { pagesToPdf } from '../output/pdf'
 import { pageToSvg } from '../output/svg'
-import { useDesignStore } from '../store/designStore'
+import { editedRange, pieceLabels, useDesignStore } from '../store/designStore'
 import { downloadBlob } from '../store/persist'
 import { useSavedName, useWatermark } from './usePages'
 
@@ -15,9 +15,25 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
   const shade = typeof print.watermarkShade === 'number' ? print.watermarkShade : WM_SHADE
   const [busy, setBusy] = useState(false)
   const ready = !!fabrication && fabrication.errors.length === 0 && pages.length > 0
+  const design = useDesignStore((s) => s.design)
+  const edited = editedRange(design)
+  const labels = pieceLabels(design)
 
   return (
     <div className="flex flex-col gap-3">
+      {edited && (
+        <fieldset className="group">
+          <legend>印刷する部品</legend>
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-1">
+              <input type="radio" checked={print.scope !== 'all'} onChange={() => setPrint({ scope: 'edited' })} /> 編集した部品だけ（{labels[edited[0]]}〜{labels[edited[1] - 1]}）
+            </label>
+            <label className="flex items-center gap-1">
+              <input type="radio" checked={print.scope === 'all'} onChange={() => setPrint({ scope: 'all' })} /> 全体（{labels.length} 部品）
+            </label>
+          </div>
+        </fieldset>
+      )}
       <fieldset className="group">
         <legend>用紙（A3）</legend>
         <div className="flex flex-col gap-2">

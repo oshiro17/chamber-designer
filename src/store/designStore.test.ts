@@ -4,7 +4,7 @@ import { foldAngle, foldParams } from '../geometry/fold'
 import { computeProfile } from '../geometry/profile'
 import { SAMPLE_POINTS } from '../geometry/sample'
 import { defaultDesign, newId, parseDesign } from './design'
-import { axisOf, designWithStations, foldablePoints, pieceLabels, spreadFolds, startPartial, steepFolds, useDesignStore, wireFolds, wireMirrored, withWireFolds } from './designStore'
+import { axisOf, designWithStations, editedRange, foldablePoints, partialRange, pieceLabels, spreadFolds, startPartial, steepFolds, useDesignStore, wireFolds, wireMirrored, withWireFolds } from './designStore'
 import { foldFromParams } from '../geometry/fold'
 import type { Design } from './design'
 
@@ -340,6 +340,7 @@ describe('部分編集', () => {
     expect(S().design.folds.length).toBe(1)
     S().endPartial()
     expect(S().design.partial).toBeUndefined()
+    expect(editedRange(S().design)).toEqual(partialRange(d))
     expect(pieceLabels(S().design)).toEqual(pieceLabels(d))
   })
 })

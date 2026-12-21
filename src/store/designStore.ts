@@ -125,10 +125,15 @@ export function axisOf(d: Design, stations: Station[], extra: Fold | null = null
 }
 
 /** 部分編集で曲げ直す範囲 [a, b]（測定点の番号）。部分編集中でなければ null */
-export function partialRange(d: Design): [number, number] | null {
-  if (!d.partial) return null
-  const a = d.points.findIndex((p) => p.id === d.partial!.from)
-  const b = d.points.findIndex((p) => p.id === d.partial!.to)
+export const partialRange = (d: Design): [number, number] | null => rangeIndex(d, d.partial)
+
+/** 部分編集で曲げ直した範囲 [a, b]（測定点の番号）。部品 a〜b-1 が編集した部品 */
+export const editedRange = (d: Design): [number, number] | null => rangeIndex(d, d.edited)
+
+function rangeIndex(d: Design, r: { from: string; to: string } | undefined): [number, number] | null {
+  if (!r) return null
+  const a = d.points.findIndex((p) => p.id === r.from)
+  const b = d.points.findIndex((p) => p.id === r.to)
   return a >= 0 && b > a ? [a, b] : null
 }
 
@@ -193,7 +198,8 @@ export function startPartial(d: Design, i: number, j: number): Design | null {
     for (let q = 1; q < n; q++) stationS.push(s + (len * q) / n)
   })
   const next = designWithStations(fixed, stationS)
-  return { ...next, partial: { from: d.points[i].id, to: d.points[j + 1].id } }
+  const range = { from: d.points[i].id, to: d.points[j + 1].id }
+  return { ...next, partial: range, edited: range }
 }
 
 /** 針金から読んだ折れを設計の折れの組にする。部分編集中は範囲の外の折れを残す */

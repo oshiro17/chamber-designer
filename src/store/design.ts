@@ -20,6 +20,8 @@ export interface Design {
   labels?: Record<string, string>
   /** 部分編集中なら、曲げ直す範囲の始端と終端の測定点の id。範囲の外の曲げと寸法は変えない */
   partial?: { from: string; to: string }
+  /** 部分編集で曲げ直した範囲。部分編集を終えても残し、印刷で編集した部品だけを選ぶのに使う */
+  edited?: { from: string; to: string }
 }
 
 let seq = 0
@@ -65,11 +67,11 @@ function labelsOf(raw: unknown, points: MeasurementPoint[]): Pick<Design, 'label
   return { labels }
 }
 
-function partialOf(raw: unknown, points: MeasurementPoint[]): Pick<Design, 'partial'> {
+function rangeOf(key: 'partial' | 'edited', raw: unknown, points: MeasurementPoint[]): Partial<Pick<Design, 'partial' | 'edited'>> {
   const r = (raw ?? {}) as Record<string, unknown>
   const i = points.findIndex((p) => p.id === r.from)
   const j = points.findIndex((p) => p.id === r.to)
-  return i >= 0 && j > i ? { partial: { from: r.from as string, to: r.to as string } } : {}
+  return i >= 0 && j > i ? { [key]: { from: r.from as string, to: r.to as string } } : {}
 }
 
 /** 保存データを読み込む。型が合わない項目があれば理由付きで失敗させる */
@@ -113,7 +115,8 @@ export function parseDesign(raw: unknown): { ok: true; design: Design } | { ok: 
       fabrication: fabricationOf(base, d.fabrication),
       print: { ...base.print, ...(d.print as object) },
       ...labelsOf(d.labels, points),
-      ...partialOf(d.partial, points),
+      ...rangeOf('partial', d.partial, points),
+      ...rangeOf('edited', d.edited, points),
     },
   }
 }
