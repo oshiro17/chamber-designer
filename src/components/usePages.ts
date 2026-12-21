@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { Fabrication } from '../geometry/fabrication'
-import { layoutPages, pieceDrawing, type Page } from '../output/layout'
+import { layoutPages, pieceDrawing, WM_SHADE, type Page } from '../output/layout'
 import { useDesignStore } from '../store/designStore'
 import { listSaved } from '../store/library'
 
@@ -25,9 +25,10 @@ export function usePages(fabrication: Fabrication | null): Page[] {
   const orientation = useDesignStore((s) => s.design.print.orientation)
   const name = useDesignStore((s) => s.design.name)
   const watermark = useWatermark()
+  const shade = useDesignStore((s) => s.design.print.watermarkShade)
   return useMemo(() => {
     if (!fabrication || fabrication.errors.length > 0) return []
-    const drawings = fabrication.unrolled.map((u, i) => pieceDrawing(u, fabrication.fab.pieces[i], fabrication.unrolled.length, name, watermark))
+    const drawings = fabrication.unrolled.map((u, i) => pieceDrawing(u, fabrication.fab.pieces[i], fabrication.unrolled.length, name, watermark, typeof shade === 'number' ? shade : WM_SHADE))
     return layoutPages(drawings, { orientation, margin: MARGIN, overlap: OVERLAP })
-  }, [fabrication, orientation, name, watermark])
+  }, [fabrication, orientation, name, watermark, shade])
 }

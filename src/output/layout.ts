@@ -16,6 +16,8 @@ export interface PrintSettings {
   overlap: number
   /** 透かしの文字。未指定なら保存した名前を使う */
   watermark?: string
+  /** 透かしの濃さ（0 = 白、1 = 黒） */
+  watermarkShade?: number
 }
 
 export type Layer = 'cut' | 'mark' | 'guide' | 'frame' | 'info' | 'watermark'
@@ -39,6 +41,8 @@ export interface TextItem {
   layer: Layer
   /** 文字の回転 [deg]。ページ座標（y 下向き）で正の値は時計回り。図形と一緒に回したときに付く */
   angle?: number
+  /** 透かしの濃さ（0 = 白、1 = 黒）。layer が watermark のときだけ使う */
+  shade?: number
 }
 
 export type DrawItem = LineItem | TextItem
@@ -58,6 +62,9 @@ export const printable = (t: string): string =>
     .replace(/ {2,}/g, ' ')
     .trim()
 
+/** 透かしの濃さの初期値 */
+export const WM_SHADE = 0.18
+
 const CUT_W = 0.35
 const MARK_W = 0.25
 const FOOTER = 16
@@ -73,7 +80,7 @@ export function foldAngleDeg(dir: Vec3, n: Vec3): number {
  * 部品 1 つ分の図形。座標は mm、原点は左上、y は下向き（外側から見た向き）。
  * 中央にチャンバー名・エンジン側からの部品番号・次の部品との折れ角を、部品の大きさに合わせて重ならないように置く
  */
-export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, name = '', watermark = ''): { items: DrawItem[]; w: number; h: number } {
+export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, name = '', watermark = '', watermarkShade = WM_SHADE): { items: DrawItem[]; w: number; h: number } {
   const H = u.bbox.maxY
   const f = (p: Pt): Pt => [p[0], H - p[1]]
   const items: DrawItem[] = []
@@ -158,7 +165,7 @@ export function pieceDrawing(u: UnrolledPiece, fab: FabPiece, count: number, nam
   const arrow = ax + 3 < cx + availW / 2 + 6
   const blockH = (horizontal ? lineH : stackH) * k
   items.unshift(
-    ...watermarkItems(u.outline.map(f), printable(watermark), [
+    ...watermarkItems(u.outline.map(f), printable(watermark), watermarkShade, [
       ...avoid,
       {
         x0: cx - (maxW * k) / 2 - 4,
@@ -218,7 +225,7 @@ const WM_DY = 35
 const WM_EDGE = 6
 
 /** 薄い文字の透かし。輪郭の内側に互い違いの格子で並べ、輪郭の近くとほかの文字（avoid）にかかる位置は飛ばす */
-function watermarkItems(outline: readonly Pt[], text: string, avoid: readonly Rect[]): DrawItem[] {
+function watermarkItems(outline: readonly Pt[], text: string, shade: number, avoid: readonly Rect[]): DrawItem[] {
   if (!text || outline.length < 3) return []
   const w = text.length * WM_SIZE * 0.58
   const xs = outline.map((p) => p[0])
@@ -236,7 +243,7 @@ function watermarkItems(outline: readonly Pt[], text: string, avoid: readonly Re
         [box.x1, box.y1],
       ]
       if (!corners.every((c) => insidePolygon(c, outline) && distToPolygon(c, outline) >= WM_EDGE)) continue
-      out.push({ kind: 'text', x, y, text, size: WM_SIZE, anchor: 'middle', layer: 'watermark' })
+      out.push({ kind: 'text', x, y, text, size: WM_SIZE, anchor: 'middle', layer: 'watermark', shade })
     }
   }
   return out

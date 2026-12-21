@@ -10,10 +10,15 @@ const COLORS: Record<string, string> = {
 }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+/** 濃さ（0 = 白、1 = 黒）を灰色にする */
+const gray = (shade: number) => {
+  const v = Math.round(255 * (1 - Math.min(1, Math.max(0, shade))))
+  return `rgb(${v},${v},${v})`
+}
 const num = (v: number) => (Math.round(v * 1000) / 1000).toString()
 
 function itemSvg(it: DrawItem): string {
-  const color = COLORS[it.layer]
+  const color = it.kind === 'text' && it.shade !== undefined ? gray(it.shade) : COLORS[it.layer]
   if (it.kind === 'text') {
     const rot = it.angle ? ` transform="rotate(${num(it.angle)} ${num(it.x)} ${num(it.y)})"` : ''
     return `<text x="${num(it.x)}" y="${num(it.y)}"${rot} font-size="${num(it.size)}" text-anchor="${it.anchor}" fill="${color}" font-family="Helvetica, Arial, sans-serif">${esc(printable(it.text))}</text>`

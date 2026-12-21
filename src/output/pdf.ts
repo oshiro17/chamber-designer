@@ -22,7 +22,7 @@ export async function pagesToPdf(pages: Page[]): Promise<Uint8Array> {
     const X = (x: number) => mmToPt(x)
     const Y = (y: number) => mmToPt(pg.height - y)
     for (const it of pg.items) {
-      const color = COLORS[it.layer]
+      const color = it.kind === 'text' && it.shade !== undefined ? rgb(1 - it.shade, 1 - it.shade, 1 - it.shade) : COLORS[it.layer]
       if (it.kind === 'text') {
         const size = mmToPt(it.size)
         const text = printable(it.text)

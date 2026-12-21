@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Fabrication } from '../geometry/fabrication'
-import type { Page } from '../output/layout'
+import { WM_SHADE, type Page } from '../output/layout'
 import { pagesToPdf } from '../output/pdf'
 import { pageToSvg } from '../output/svg'
 import { useDesignStore } from '../store/designStore'
@@ -12,6 +12,7 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
   const setPrint = useDesignStore((s) => s.setPrint)
   const watermark = useWatermark()
   const savedName = useSavedName()
+  const shade = typeof print.watermarkShade === 'number' ? print.watermarkShade : WM_SHADE
   const [busy, setBusy] = useState(false)
   const ready = !!fabrication && fabrication.errors.length === 0 && pages.length > 0
 
@@ -38,6 +39,13 @@ export function PrintTab({ fabrication, pages }: { fabrication: Fabrication | nu
             </button>
           )}
           <p className="text-sm">英数字だけが印刷されます。日本語などの文字は消えます。</p>
+          <label className="flex items-center gap-2">
+            透かしの濃さ
+            <span className="text-sm">薄い</span>
+            <input type="range" min={5} max={60} step={1} value={Math.round(shade * 100)} onChange={(e) => setPrint({ watermarkShade: Number(e.target.value) / 100 })} />
+            <span className="text-sm">濃い</span>
+            <span className="w-10 text-right font-mono">{Math.round(shade * 100)}%</span>
+          </label>
         </div>
       </fieldset>
 
